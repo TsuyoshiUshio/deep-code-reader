@@ -76,6 +76,8 @@ test('Markdown opens in Preview, keeps source in Code, and uses only visible tab
 test('Markdown links, refresh, and line focus stay inside the reader', async t => {
   const { page, server } = await fixture(t, { focus: { path: 'README.md' }, prefs: { lang: 'en' } });
   const preview = page.locator('#panel-preview');
+  await matching(page, '.breadcrumb', 'README.md');
+  assert.equal(await page.locator('.crumb-parent').count(), 0);
   await preview.getByRole('link', { name: 'Here' }).click();
   const scroll = () => preview.evaluate(panel => panel.scrollTop);
   const bottom = await scroll();

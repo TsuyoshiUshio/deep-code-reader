@@ -222,10 +222,11 @@ function renderNavigation() {
     breadcrumb.replaceChildren(el('span', { class: 'crumb-empty' }, t.noPath));
   } else {
     const parts = file.path.split('/');
+    const parent = parts.slice(0, -1).join(' / ');
     breadcrumb.title = file.path;
-    breadcrumb.replaceChildren(el('span', { class: 'crumb-parent' }, parts.slice(0, -1).join(' / ')),
-      parts.length > 1 ? el('span', { class: 'crumb-divider', 'aria-hidden': 'true' }, '/') : null,
-      el('strong', {}, parts.at(-1)));
+    breadcrumb.replaceChildren(el('strong', {}, parts.at(-1)));
+    if (parent) breadcrumb.prepend(el('span', { class: 'crumb-parent' }, parent),
+      el('span', { class: 'crumb-divider', 'aria-hidden': 'true' }, '/'));
   }
   toolbarMeta.textContent = file.phase === 'ready' && file.data.kind === 'code'
     ? `${file.data.languageLabel || t.plain} · ${t.lineCount(file.data.lines.length)}` : '';
