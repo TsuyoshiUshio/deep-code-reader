@@ -21,6 +21,8 @@ After installation, start or reload a Copilot App session. Ask Copilot to open *
 2. Select one or more lines. Copy the selection, choose a preset question, or write your own.
 3. Open the call graph to follow a call to its definition or see which other files call into the current file.
 
+Markdown files open in **Preview** unless you specify a line range. Switch to **Code** to read the source. Preview shows images from the workspace. It does not load remote images.
+
 An ask uses the current file on disk, not editor changes that have not been saved. For more than 400 selected lines, Copilot receives the file and line reference instead of the snippet.
 
 ## What the call graph can tell you
