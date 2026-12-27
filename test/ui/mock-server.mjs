@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { renderMarkdown } from '../../src/server/markdown.mjs';
 
 const prefix = '/fixture-reader/';
 export const mainPath = 'src/reader/session.mjs';
@@ -80,6 +81,7 @@ function tokens(line) {
 
 function view(path, lines, { language = 'javascript', label = 'JavaScript', highlight = true, graph = true } = {}) {
   return { kind: 'code', path, language, languageLabel: label, bytes: Buffer.byteLength(lines.join('\n')),
+    preview: language === 'markdown' ? renderMarkdown(lines.join('\n'), path) : null,
     highlighted: highlight, styles, lines: lines.map(line => highlight ? tokens(line) : [[0, line]]), hasCallGraph: graph };
 }
 
@@ -108,7 +110,18 @@ const fileViews = new Map([
     { highlight: false })],
   ['fixtures/image.bin', { kind: 'binary', path: 'fixtures/image.bin', bytes: 768 }],
   ['fixtures/oversize.txt', { kind: 'too-large', path: 'fixtures/oversize.txt', bytes: 10000000 }],
-  ['README.md', view('README.md', ['# Deep Code Reader', '', 'A lean workspace for reading code.', '', 'こんにちは。'],
+  ['README.md', view('README.md', [
+    '# Deep Code Reader', '', '- [x] Read the README', '', '| A | B |', '|---|---|', '| one | two |', '',
+    '[Doc](docs/reading.md?plain=1#日本語) · [Here](#bottom) · [Source lines](/src/reader/session.mjs#L5-L8) · [Directory](docs/)', '',
+    '![Remote badge](https://example.test/badge.png)', '',
+    '<script>ignored</script><img src="https://example.test/badge.png" onerror="ignored()" alt="Another badge">',
+    '<h2 id="tab-code">Safe heading</h2><a href="javascript:void(0)" style="color:red">Unsafe link</a>', '',
+    ...Array.from({ length: 40 }, (_, i) => [`Paragraph ${i + 1}`, '']).flat(), '## Bottom',
+  ], { language: 'markdown', label: 'Markdown', graph: false })],
+  ['docs/reading.md', view('docs/reading.md', [
+    '# Reading', '', ...Array.from({ length: 34 }, (_, i) => [`Paragraph ${i + 1}`, '']).flat(), '## 日本語', '',
+    '[Readme](../README.md)', '', ...Array.from({ length: 30 }, (_, i) => [`Paragraph ${i + 1}`, '']).flat(),
+  ],
     { language: 'markdown', label: 'Markdown', graph: false })],
 ]);
 
@@ -140,9 +153,9 @@ const staticFiles = new Map([
   ['', ['../../src/ui/index.html', 'text/html']],
   ['logo.svg', ['../../assets/logo.svg', 'image/svg+xml']],
   ['style.css', ['../../src/ui/style.css', 'text/css']],
-  ...['app', 'i18n', 'dom', 'tree', 'code', 'graph'].map(name =>
+  ...['app', 'i18n', 'dom', 'tree', 'code', 'graph', 'preview'].map(name =>
     [`${name}.mjs`, [`../../src/ui/${name}.mjs`, 'text/javascript']]),
-  ...['questions', 'snippet'].map(name => [`shared/${name}.mjs`, [`../../src/shared/${name}.mjs`, 'text/javascript']]),
+  ...['questions', 'snippet', 'markdown-links'].map(name => [`shared/${name}.mjs`, [`../../src/shared/${name}.mjs`, 'text/javascript']]),
 ]);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 

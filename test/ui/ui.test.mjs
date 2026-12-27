@@ -20,7 +20,7 @@ async function fixture(t, options = {}) {
     assert.deepEqual(errors, []);
   });
   await page.goto(server.url);
-  if (options.focus !== null) await page.locator('[data-line="8"]').waitFor();
+  if (options.focus === undefined || options.focus?.start) await page.locator('[data-line="8"]').waitFor();
   return { server, context, page };
 }
 
@@ -39,6 +39,75 @@ async function point(locator) {
   const box = await locator.boundingBox();
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
+
+test('Markdown opens in Preview, keeps source in Code, and uses only visible tabs', async t => {
+  const { page, server } = await fixture(t);
+  const tabs = page.getByRole('tab');
+  const preview = page.locator('#panel-preview');
+  const external = [];
+  page.on('request', request => { if (!request.url().startsWith(server.url)) external.push(request.url()); });
+  assert.deepEqual(await tabs.allTextContents(), ['Code', 'Call graph']);
+  await choose(page, 'README.md');
+  await preview.getByRole('heading', { name: 'Deep Code Reader' }).waitFor();
+  assert.deepEqual(await tabs.allTextContents(), ['Preview', 'Code', 'Call graph']);
+  assert.equal(await preview.getByRole('cell', { name: 'two' }).textContent(), 'two');
+  const task = preview.getByRole('checkbox');
+  assert.equal(await task.isChecked(), true);
+  assert.equal(await task.isDisabled(), true);
+  const remote = preview.getByRole('link', { name: 'Remote badge' });
+  assert.equal(await remote.getAttribute('target'), '_blank');
+  assert.equal(await remote.getAttribute('rel'), 'noopener noreferrer');
+  assert.equal(await preview.locator('img, script, iframe, style, [onerror], [style], [id="tab-code"]').count(), 0);
+  assert.equal(await preview.getByText('Unsafe link').getAttribute('href'), null);
+  assert.deepEqual(external, []);
+  const previewTab = page.getByRole('tab', { name: 'Preview' });
+  const codeTab = page.getByRole('tab', { name: 'Code' });
+  await previewTab.press('ArrowRight');
+  await textRow(page, 1).filter({ hasText: '# Deep Code Reader' }).waitFor();
+  assert.equal(await codeTab.getAttribute('aria-selected'), 'true');
+  await codeTab.press('End');
+  await page.getByRole('tab', { name: 'Call graph', selected: true }).press('Home');
+  await preview.waitFor();
+  await choose(page, 'session.mjs');
+  await page.getByRole('tab', { name: 'Code', selected: true }).waitFor();
+  assert.deepEqual(await tabs.allTextContents(), ['Code', 'Call graph']);
+});
+
+test('Markdown links, refresh, and line focus stay inside the reader', async t => {
+  const { page, server } = await fixture(t, { focus: { path: 'README.md' }, prefs: { lang: 'en' } });
+  const preview = page.locator('#panel-preview');
+  await preview.getByRole('link', { name: 'Here' }).click();
+  const scroll = () => preview.evaluate(panel => panel.scrollTop);
+  const bottom = await scroll();
+  assert.ok(bottom > 0);
+  const refreshed = page.waitForResponse(response => response.url().endsWith('api/file?path=README.md'));
+  server.publish({ type: 'workspace-changed' });
+  await (await refreshed).finished();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await scroll(), bottom);
+
+  await preview.getByRole('link', { name: 'Doc' }).click();
+  await preview.getByRole('heading', { name: '日本語' }).waitFor();
+  assert.ok(await scroll() > 0);
+  await preview.getByRole('link', { name: 'Readme' }).click();
+  await preview.getByRole('link', { name: 'Source lines' }).click();
+  await matching(page, '.selection-ref', 'session.mjs:5-8');
+  assert.equal(await page.getByRole('tab', { name: 'Code', selected: true }).count(), 1);
+  assert.equal(await page.getByRole('tab', { name: 'Preview' }).count(), 0);
+  await page.keyboard.press('Alt+ArrowLeft');
+  await preview.getByRole('link', { name: 'Directory' }).click();
+  await page.getByText('Could not load this view').waitFor();
+  assert.equal(page.url(), server.url);
+
+  server.publish({ type: 'focus', selection: { path: 'README.md', start: 3, end: 3 } });
+  await matching(page, '.selection-ref', 'README.md:3');
+  const codeTab = page.getByRole('tab', { name: 'Code', selected: true });
+  await codeTab.waitFor();
+  const codeRefreshed = page.waitForResponse(response => response.url().endsWith('api/file?path=README.md'));
+  server.publish({ type: 'workspace-changed' });
+  await (await codeRefreshed).finished();
+  await codeTab.waitFor();
+});
 
 test('gutter, native text, and smart copy preserve exact Unicode source', async t => {
   const { server, context, page } = await fixture(t);

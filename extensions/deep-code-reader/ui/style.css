@@ -152,6 +152,33 @@ kbd {
 .tabs button svg { width: 14px; height: 14px; color: var(--blue); }
 .file-meta { text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 11px; }
 .tabpanel { position: relative; min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; }
+.preview-panel { display: block; overflow: auto; overscroll-behavior: contain; outline-offset: -2px; }
+.markdown {
+  max-width: 80ch; margin-inline: auto; padding: clamp(14px, 4vw, 40px);
+  font-size: 14px; line-height: 1.65; overflow-wrap: anywhere;
+}
+.markdown > :first-child { margin-top: 0; }
+.markdown :is(h1, h2, h3, h4, h5, h6) { margin: 1.25em 0 .45em; line-height: 1.25; }
+.markdown h1 { font-size: 2em; }
+.markdown h2 { font-size: 1.5em; }
+.markdown :is(h1, h2) { padding-bottom: .3em; border-bottom: 1px solid var(--rule); }
+.markdown :is(p, ul, ol, pre, blockquote, table, details) { margin: 0 0 1em; }
+.markdown :is(ol, ul) { padding-inline-start: 1.7em; }
+.markdown li :is(ul, ol) { margin-bottom: 0; }
+.markdown a[href] { color: var(--blue); text-underline-offset: .15em; }
+.markdown :is(code, kbd, pre) { font: .92em/1.55 var(--mono); background: var(--well); border-radius: 4px; }
+.markdown :is(code, kbd) { padding: .12em .3em; }
+.markdown pre { padding: 12px; overflow: auto; }
+.markdown pre code { padding: 0; font: inherit; background: none; }
+.markdown blockquote { padding-inline: 1em; border-inline-start: 3px solid var(--rule); color: var(--muted); }
+.markdown blockquote > :last-child { margin-bottom: 0; }
+.markdown hr { border: 0; border-top: 1px solid var(--rule); margin-block: 1.5em; }
+.markdown table { display: block; overflow: auto; border-collapse: collapse; }
+.markdown :is(th, td) { border: 1px solid var(--rule); padding: .4em .7em; overflow-wrap: normal; }
+.markdown th, .markdown tr:nth-child(even) { background: var(--well); }
+.markdown img { max-width: 100%; height: auto; }
+.markdown input[type="checkbox"] { margin: 0 .25em 0 0; vertical-align: middle; }
+.markdown summary { cursor: pointer; }
 
 .empty-wrap { flex: 1; min-height: 0; display: grid; place-items: center; overflow: auto; padding: 20px 14px; }
 .empty { width: min(100%, 370px); text-align: center; margin-inline: auto; }

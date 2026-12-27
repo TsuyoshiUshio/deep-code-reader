@@ -4,6 +4,7 @@ import { createCode, readSource, writeClipboard } from './code.mjs';
 import { basename, button, el, emptyView, icon, setLabel } from './dom.mjs';
 import { createGraph } from './graph.mjs';
 import { languageNames, strings } from './i18n.mjs';
+import { createPreview } from './preview.mjs';
 import { createTree } from './tree.mjs';
 
 const defaultLang = navigator.language.toLowerCase().startsWith('ja') ? 'ja' : 'en';
@@ -12,7 +13,7 @@ const blank = phase => ({ phase, path: null, data: null, request: 0 });
 const treeStart = () => ({ active: null, expanded: new Set(), query: '' });
 const emptyHistory = () => ({ entries: [], cursor: -1 });
 const sameRange = (a, b) => a?.path === b?.path && a?.start === b?.start && a?.end === b?.end;
-const sameJump = (a, b) => a?.path === b.path && a?.range?.start === b.range?.start && a?.range?.end === b.range?.end;
+const sameJump = (a, b) => a?.path === b.path && a.fragment === b.fragment && sameRange(a.range, b.range);
 const widthBound = (width, pinned = state.prefs.sidebarPinned) =>
   Math.max(156, Math.min(440, window.innerWidth - (pinned ? 244 : 68), Math.round(width)));
 const editable = target => target instanceof Element && target.closest('input, textarea, [contenteditable="true"]');
@@ -77,8 +78,7 @@ const tree = createTree({ get, update, open: path => {
     tree.clear();
     tree.render({ rebuildRows: true });
   }
-  openFile(path);
-  tabs.code.focus({ preventScroll: true });
+  openFile(path, null, { focusTab: true });
 } });
 const sidebar = el('aside', { class: 'sidebar', id: 'sidebar' },
   el('div', { class: 'sidebar-head' }, sidebarTitle, el('div', {}, closeSidebar, pin)), tree.filter, tree.tree, tree.note);
@@ -92,10 +92,10 @@ const historyForward = button('', 'forward', () => moveHistory(1), { iconOnly: t
 const breadcrumb = el('nav', { class: 'breadcrumb' });
 const toolbarMeta = el('div', { class: 'file-meta' });
 const fileBar = el('div', { class: 'filebar' }, el('div', { class: 'history' }, historyBack, historyForward), breadcrumb);
-const tabs = Object.fromEntries(['code', 'graph'].map(key => [key, button('', key, () => setTab(key), {
+const tabs = Object.fromEntries(['preview', 'code', 'graph'].map(key => [key, button('', key, () => setTab(key), {
   role: 'tab', id: `tab-${key}`, 'aria-controls': `panel-${key}`,
 })]));
-const tablist = el('div', { class: 'tabs', role: 'tablist' }, tabs.code, tabs.graph);
+const tablist = el('div', { class: 'tabs', role: 'tablist' }, ...Object.values(tabs));
 const tabbar = el('div', { class: 'tabbar' }, tablist, toolbarMeta);
 
 const reference = el('code', { class: 'selection-ref' });
@@ -115,9 +115,10 @@ const selectionToolbar = el('section', { class: 'selection-toolbar', id: 'select
   el('div', { class: 'presets' }, ...presetButtons),
   el('div', { class: 'free-row' }, free, send), actionStatus);
 const code = createCode({ get, toolbar: selectionToolbar, select: setSelection });
+const preview = createPreview(openFile);
 const codePanel = el('div', { class: 'tabpanel', role: 'tabpanel', id: 'panel-code', 'aria-labelledby': 'tab-code' });
 const graphPanel = el('div', { class: 'tabpanel', role: 'tabpanel', id: 'panel-graph', 'aria-labelledby': 'tab-graph', hidden: true });
-const reader = el('main', { class: 'reader' }, fileBar, tabbar, codePanel, graphPanel);
+const reader = el('main', { class: 'reader' }, fileBar, tabbar, preview.panel, codePanel, graphPanel);
 const prefsNote = el('div', { class: 'prefs-note', role: 'status', hidden: true });
 const layout = el('div', { class: 'layout' }, navigatorPane, backdrop, reader);
 app.append(topbar, picker, layout, prefsNote);
@@ -231,12 +232,14 @@ function renderNavigation() {
 }
 
 function renderTabs() {
+  tabs.preview.hidden = state.file.data?.preview == null;
   for (const [key, node] of Object.entries(tabs)) {
     node.setAttribute('aria-selected', String(key === state.tab));
     node.tabIndex = key === state.tab ? 0 : -1;
   }
   codePanel.hidden = state.tab !== 'code';
   graphPanel.hidden = state.tab !== 'graph';
+  preview.panel.hidden = state.tab !== 'preview';
 }
 
 function introductoryView() {
@@ -272,7 +275,7 @@ function renderCode() {
   }
   if (file.phase === 'loading') codePanel.replaceChildren(emptyView(t.loading, '', { glyph: 'code' }));
   else if (file.phase === 'error') codePanel.replaceChildren(emptyView(t.loadFailed, '', { actions: [
-    button(t.retry, null, () => openFile(file.path, file.jump, { record: false }), { className: 'primary' }),
+    button(t.retry, null, () => openFile(file.path, file.jump, { record: false, fragment: file.fragment }), { className: 'primary' }),
   ] }));
   else if (!view) codePanel.replaceChildren(introductoryView());
   else if (view.kind === 'binary') codePanel.replaceChildren(emptyView(t.binary, t.binaryBody));
@@ -339,6 +342,7 @@ function renderAll() {
   tree.render({ reveal: true });
   renderNavigation();
   renderTabs();
+  if (!state.file.data) preview.render(null, false);
   renderCode();
   if (state.tab === 'graph') renderGraph();
   renderSelection();
@@ -353,7 +357,7 @@ function setTab(tab) {
   if (tab === 'graph') {
     if (state.graph.phase === 'empty' && state.file.data?.hasCallGraph) loadGraph();
     else renderGraph();
-  } else {
+  } else if (tab === 'code') {
     code.schedule();
   }
 }
@@ -364,7 +368,7 @@ function moveHistory(delta) {
   const entry = history.entries[next];
   if (!entry) return;
   update({ history: { ...history, cursor: next } });
-  openFile(entry.path, entry.range, { record: false, flash: Boolean(entry.range) });
+  openFile(entry.path, entry.range, { record: false, flash: Boolean(entry.range), fragment: entry.fragment });
 }
 
 function selectRange(range, path, lineCount) {
@@ -374,28 +378,30 @@ function selectRange(range, path, lineCount) {
   return { path, start, end };
 }
 
-async function openFile(path, range = null, { record = true, flash = false, refresh = false } = {}) {
+async function openFile(path, range = null, { record = true, flash = false, refresh = false, fragment, focusTab = false } = {}) {
   const old = state.file;
   const request = old.request + 1;
   if (!refresh) window.getSelection()?.removeAllRanges();
   if (record) {
     const { entries, cursor } = state.history;
-    const entry = { path, range };
+    const entry = { path, range, fragment };
     if (!sameJump(entries[cursor], entry)) {
       const next = [...entries.slice(0, cursor + 1), entry];
       update({ history: { entries: next, cursor: next.length - 1 } });
     }
   }
-  if (!refresh && state.tab !== 'code') {
-    update({ tab: 'code' });
-    renderTabs();
-    tabs.code.focus({ preventScroll: true });
-  }
   const existing = old.path === path && old.phase === 'ready' ? old.data : null;
   const needsFetch = refresh || !existing;
+  const desired = refresh ? (existing ? state.selection : old.jump) : range;
+  if (refresh) fragment = old.fragment;
+  if (!refresh && (focusTab || state.tab !== 'code')) {
+    update({ tab: 'code' });
+    tabs.code.focus({ preventScroll: true });
+    focusTab = true;
+  }
   if (needsFetch) {
     update({
-      file: { phase: refresh && existing ? 'ready' : 'loading', data: refresh ? existing : null, path, request, jump: range },
+      file: { phase: refresh && existing ? 'ready' : 'loading', data: refresh ? existing : null, path, request, jump: desired, fragment },
       graph: { ...blank('empty'), request: state.graph.request + 1 },
     });
     if (!refresh) setSelection(null);
@@ -403,29 +409,44 @@ async function openFile(path, range = null, { record = true, flash = false, refr
   }
   tree.render({ reveal: !refresh });
   renderNavigation();
+  renderTabs();
   renderCode();
   try {
     const view = needsFetch ? await api(`file?${new URLSearchParams({ path })}`) : existing;
     if (state.file.path !== path || (needsFetch && state.file.request !== request)) return;
     const top = refresh ? code.scroll.scrollTop : 0;
     const left = refresh ? code.scroll.scrollLeft : 0;
-    update({ file: { phase: 'ready', path, data: view, request: needsFetch ? request : old.request, jump: range } });
+    const previewTop = refresh ? preview.panel.scrollTop : 0;
+    let tab = state.tab;
+    if (view.preview == null && tab === 'preview') tab = 'code';
+    else if (!existing || !refresh) {
+      if (desired) tab = 'code';
+      else if (view.preview != null && tab === 'code') tab = 'preview';
+    }
+    update({ file: { phase: 'ready', path, data: view, request: needsFetch ? request : old.request, jump: desired, fragment }, tab });
     renderNavigation();
+    renderTabs();
     renderCode();
-    const desired = refresh ? (existing ? state.selection : old.jump) : range;
-    setSelection(selectRange(desired, path, view.kind === 'code' ? view.lines.length : 0), desired?.start);
-    if (refresh) {
+    preview.render(view, refresh);
+    const selection = refresh && existing ? state.selection : desired;
+    setSelection(selectRange(selection, path, view.kind === 'code' ? view.lines.length : 0), selection?.start);
+    if (focusTab && document.activeElement === tabs.code) tabs[tab].focus({ preventScroll: true });
+    if (refresh && existing) {
       code.scroll.scrollTop = top;
       code.scroll.scrollLeft = left;
+      preview.panel.scrollTop = previewTop;
     } else if (state.selection) code.jump(state.selection.start, flash);
+    else if (fragment && tab === 'preview') preview.jump(fragment);
     if (state.tab === 'graph') {
       if (view.kind === 'code' && view.hasCallGraph) loadGraph();
       else renderGraph();
     }
   } catch {
     if (state.file.request !== request || state.file.path !== path) return;
-    update({ file: { phase: 'error', path, data: null, request, jump: range } });
+    update({ file: { phase: 'error', path, data: null, request, jump: desired, fragment },
+      tab: state.tab === 'preview' ? 'code' : state.tab });
     setSelection(null);
+    renderTabs();
     renderCode();
     renderNavigation();
     if (state.tab === 'graph') renderGraph();
@@ -465,6 +486,10 @@ function setSelection(range, anchor = range?.start ?? null) {
   renderSelection();
 }
 
+function openFocus(focus) {
+  openFile(focus.path, 'start' in focus ? focus : null);
+}
+
 function acceptWorkspace(data) {
   const previous = state.workspace.data;
   const switched = previous && data.root !== previous.root;
@@ -477,7 +502,7 @@ function acceptWorkspace(data) {
     setSelection(null);
   }
   renderAll();
-  if (focus) openFile(focus.path, focus);
+  if (focus) openFocus(focus);
   else if (!switched && state.file.path) openFile(state.file.path, null, { record: false, refresh: true });
 }
 
@@ -567,8 +592,11 @@ free.addEventListener('keydown', event => {
 });
 
 tablist.addEventListener('keydown', event => {
-  const next = event.key === 'Home' ? 'code' : event.key === 'End' ? 'graph' :
-    ['ArrowLeft', 'ArrowRight'].includes(event.key) ? (state.tab === 'code' ? 'graph' : 'code') : null;
+  const visible = Object.keys(tabs).filter(key => !tabs[key].hidden);
+  const index = visible.indexOf(state.tab);
+  const delta = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+  const next = event.key === 'Home' ? visible[0] : event.key === 'End' ? visible.at(-1) :
+    delta ? visible[(index + delta + visible.length) % visible.length] : null;
   if (!next) return;
   event.preventDefault();
   setTab(next);
@@ -676,7 +704,7 @@ function onEvent(event) {
     const selection = data.selection;
     if (state.workspace.phase === 'loading' || state.workspace.picker === 'saving') {
       update({ workspace: { ...state.workspace, pendingFocus: selection } });
-    } else openFile(selection.path, selection);
+    } else openFocus(selection);
   } else if (data.type === 'workspace-changed') refreshWorkspace();
 }
 source.addEventListener('message', onEvent);

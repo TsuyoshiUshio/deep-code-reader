@@ -8,6 +8,7 @@ const paths = {
   graph: 'M6 8v8m3 2h6m0-12H9m7 2-8 8M3 4h6v4H3Zm12 0h6v4h-6ZM3 16h6v4H3Zm12 0h6v4h-6Z',
   copy: 'M8 8h12v12H8ZM4 16V4h12', send: 'm3 4 18 8-18 8 3-8-3-8Zm3 8h15',
   file: 'M6 3h8l4 4v14H6Zm8 0v5h4M9 13h6m-6 4h6',
+  preview: 'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Zm13 0a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z',
   lines: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
   globe: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20m-10-10a16 16 0 0 1 0 20m0-20a16 16 0 0 0 0 20',
 };
