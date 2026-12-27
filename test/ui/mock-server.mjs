@@ -111,7 +111,8 @@ const fileViews = new Map([
   ['fixtures/image.bin', { kind: 'binary', path: 'fixtures/image.bin', bytes: 768 }],
   ['fixtures/oversize.txt', { kind: 'too-large', path: 'fixtures/oversize.txt', bytes: 10000000 }],
   ['README.md', view('README.md', [
-    '# Deep Code Reader', '', '- [x] Read the README', '', '| A | B |', '|---|---|', '| one | two |', '',
+    '# Deep Code Reader', '', '- [x] Read the README', '', '| A | B |', '|---|---|', '| one | two |',
+    `| ${'wide'.repeat(28)} | cell |`, '',
     '[Doc](docs/reading.md?plain=1#日本語) · [Here](#bottom) · [Source lines](/src/reader/session.mjs#L5-L8) · [Directory](docs/)', '',
     '![Remote badge](https://example.test/badge.png)', '',
     '<script>ignored</script><img src="https://example.test/badge.png" onerror="ignored()" alt="Another badge">',

@@ -109,6 +109,19 @@ test('Markdown links, refresh, and line focus stay inside the reader', async t =
   await codeTab.waitFor();
 });
 
+test('narrow Markdown reader fits all Japanese tabs and scrolls wide tables internally', async t => {
+  const { page } = await fixture(t, {
+    focus: { path: 'README.md' }, prefs: { lang: 'ja', sidebarPinned: true }, context: { viewport: { width: 480, height: 710 } },
+  });
+  const table = page.getByRole('table');
+  await table.waitFor();
+  const graph = await page.getByRole('tab', { name: 'コールグラフ' }).boundingBox();
+  const reader = await page.locator('.reader').boundingBox();
+  assert.ok(graph.x + graph.width <= reader.x + reader.width);
+  assert.equal(await table.evaluate(node => node.scrollWidth > node.clientWidth), true);
+  assert.equal(await page.locator('#panel-preview').evaluate(node => node.scrollWidth === node.clientWidth), true);
+});
+
 test('gutter, native text, and smart copy preserve exact Unicode source', async t => {
   const { server, context, page } = await fixture(t);
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
