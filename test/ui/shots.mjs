@@ -1,0 +1,49 @@
+import { mkdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+import { mainPath, startMock } from './mock-server.mjs';
+
+const output = new URL('../../.dev/shots/', import.meta.url);
+await mkdir(output, { recursive: true });
+const browser = await chromium.launch({ channel: 'msedge', headless: true });
+try {
+  for (const width of [420, 640, 1280]) {
+    for (const [mode, lang] of [['light', 'en'], ['dark', 'ja']]) {
+      const server = await startMock({ prefs: { lang } });
+      const page = await browser.newPage({ viewport: { width, height: 640 }, colorScheme: mode, reducedMotion: 'reduce' });
+      const capture = name => page.screenshot({ path: fileURLToPath(new URL(`${width}-${mode}-${lang}-${name}.png`, output)) });
+      try {
+        await page.goto(server.url);
+        await page.locator('.suggested-file').waitFor();
+        await page.waitForFunction(lang => document.documentElement.lang === lang, lang);
+        await capture('empty');
+        await page.keyboard.press('Control+p');
+        await page.locator('#file-filter').fill('session.mjs');
+        await page.locator('#file-filter').press('Enter');
+        await page.locator('[data-gutter="8"]').waitFor();
+        await page.locator('[data-gutter="5"]').click();
+        await page.locator('[data-gutter="8"]').click({ modifiers: ['Shift'] });
+        await page.locator('.selection-ref').filter({ hasText: 'session.mjs:5-8' }).waitFor();
+        await page.mouse.move(width - 12, 48);
+        await capture('code');
+        await page.keyboard.press('Control+b');
+        await page.locator('[role="treeitem"][aria-selected="true"]').waitFor();
+        await capture('overlay');
+        await page.locator('#sidebar-pin').click();
+        await page.mouse.move(width - 12, 48);
+        await capture('pinned');
+        await page.locator('#sidebar-pin').click();
+        await page.locator('#tab-graph').click();
+        await page.waitForFunction(path => document.querySelector('.graph-stage')?.dataset.path === path &&
+          document.querySelector('.wire')?.hasAttribute('d'), mainPath);
+        await page.mouse.move(width - 12, 48);
+        await capture('graph');
+      } finally {
+        await page.close();
+        await server.close();
+      }
+    }
+  }
+} finally {
+  await browser.close();
+}

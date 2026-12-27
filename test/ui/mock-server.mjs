@@ -1,0 +1,248 @@
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+
+const prefix = '/fixture-reader/';
+export const mainPath = 'src/reader/session.mjs';
+export const callerPath = 'src/app/canvas.mjs';
+export const calleePath = 'src/state/history.mjs';
+export const hostilePath = 'fixtures/hostile.mjs';
+export const slowPath = 'fixtures/slow.mjs';
+export const largePath = 'fixtures/generated.mjs';
+export const unicodeLine = '  const title = "灯りのそばでコードを読む";';
+
+const source = [
+  'import { createHistory } from "../state/history.mjs";',
+  'import { resolveWorkspace, currentDirectory } from "../workspace/resolve.mjs";',
+  '',
+  '// Keep the last good view visible while the next file loads.',
+  'export function startSession(canvas, options = {}) {',
+  '  const history = createHistory(options.historyLimit ?? 100);',
+  '  const workspace = resolveWorkspace(options.root ?? currentDirectory());',
+  unicodeLine,
+  '  const session = createSessionState(workspace, history);',
+  '',
+  '  canvas.on("open", (path) => openCurrentFile(session, path));',
+  '  canvas.on("focus", ({ path, start, end }) => {',
+  '    updateSelection(session, path, start, end);',
+  '  });',
+  '',
+  '  return { session, title };',
+  '}',
+  '',
+  'function createSessionState(workspace, history) {',
+  '  return { workspace, history, file: null, selection: null };',
+  '}',
+  '',
+  'export async function openCurrentFile(session, path) {',
+  '  const previous = session.file;',
+  '  session.file = await session.workspace.read(path);',
+  '  if (session.file !== previous) session.history.push(path);',
+  '  clearSelection(session);',
+  '  return session.file;',
+  '}',
+  '',
+  'function updateSelection(session, path, start, end) {',
+  '  if (!session.file || session.file.path !== path) return;',
+  '  session.selection = { path, start, end };',
+  '}',
+  '',
+  'function clearSelection(session) {',
+  '  session.selection = null;',
+  '}',
+  '',
+  'export function sessionSummary({ workspace, file }) {',
+  '  return `${workspace.name} / ${file?.path ?? "Ready"}`;',
+  '}',
+];
+
+const styles = [
+  { light: '#19263a', dark: '#e7edf7' },
+  { light: '#87303f', dark: '#ff9ba7' },
+  { light: '#1459a8', dark: '#9bc2ff' },
+  { light: '#276246', dark: '#9fd4b4' },
+  { light: '#556780', dark: '#a3aec0', italic: true },
+];
+const tokenPattern = /\/\/.*$|"(?:[^"\\]|\\.)*"|`[^`]*`|\b(?:import|export|function|from|const|return|async|await|if|null)\b|\b\w+(?=\()/g;
+function tokens(line) {
+  let last = 0;
+  const result = [];
+  for (const match of line.matchAll(tokenPattern)) {
+    const text = match[0];
+    if (match.index > last) result.push([0, line.slice(last, match.index)]);
+    const style = text.startsWith('//') ? 4 : /^["`]/.test(text) ? 3 :
+      /^(import|export|function|from|const|return|async|await|if|null)$/.test(text) ? 1 : 2;
+    result.push([style, text]);
+    last = match.index + text.length;
+  }
+  if (last < line.length) result.push([0, line.slice(last)]);
+  return result;
+}
+
+function view(path, lines, { language = 'javascript', label = 'JavaScript', highlight = true, graph = true } = {}) {
+  return { kind: 'code', path, language, languageLabel: label, bytes: Buffer.byteLength(lines.join('\n')),
+    highlighted: highlight, styles, lines: lines.map(line => highlight ? tokens(line) : [[0, line]]), hasCallGraph: graph };
+}
+
+const files = [
+  'README.md', 'package.json', 'assets/lantern.svg', 'docs/reading.md', hostilePath, slowPath, largePath, 'fixtures/image.bin',
+  'fixtures/oversize.txt', callerPath, 'src/app/settings.mjs', 'src/reader/selection.mjs', mainPath,
+  calleePath, 'src/workspace/resolve.mjs', 'src/workspace/files.mjs', 'test/reader/session.test.mjs',
+  ...Array.from({ length: 5000 }, (_, i) => `vendor/sample/modules/set-${Math.floor(i / 100)}/fixture-${i}.mjs`),
+];
+
+const fileViews = new Map([
+  [mainPath, view(mainPath, source)],
+  [callerPath, view(callerPath, [
+    'import { startSession } from "../reader/session.mjs";', '', 'export function createCanvas(host) {',
+    '  return startSession(host.canvas, host.options);', '}', '', 'export function resumeCanvas(host) {',
+    '  host.canvas.restorePreviousState();', '  return startSession(host.canvas);', '}',
+  ])],
+  [calleePath, view(calleePath, [
+    '// Keep only the most recent jumps.', '', 'export function createHistory(limit = 100) {',
+    '  return new History(limit);', '}', '', 'class History {', '  push(path) {}', '}',
+  ])],
+  [hostilePath, view(hostilePath, ['<script>globalThis.injected = true</script>',
+    'const hostile = "</span><img src=x onerror=alert(1)>";', unicodeLine], { highlight: false })],
+  [slowPath, view(slowPath, ['export const slow = true;'])],
+  [largePath, view(largePath, Array.from({ length: 12000 }, (_, i) => `const line${i + 1} = "${'long content '.repeat(i === 0 ? 14 : 1)}";`),
+    { highlight: false })],
+  ['fixtures/image.bin', { kind: 'binary', path: 'fixtures/image.bin', bytes: 768 }],
+  ['fixtures/oversize.txt', { kind: 'too-large', path: 'fixtures/oversize.txt', bytes: 10000000 }],
+  ['README.md', view('README.md', ['# Deep Code Reader', '', 'A lean workspace for reading code.', '', 'こんにちは。'],
+    { language: 'markdown', label: 'Markdown', graph: false })],
+]);
+
+const card = (path, specs) => ({ path, functions: specs.map(([name, line, endLine = line]) =>
+  ({ id: `${path}#${name}@${line}`, name, kind: 'function', line, endLine })) });
+const center = card(mainPath, [
+  ['startSession', 5, 17], ['createSessionState', 19, 21], ['openCurrentFile', 23, 29],
+  ['updateSelection', 31, 34], ['clearSelection', 36, 38], ['sessionSummary', 40, 42],
+]);
+const callers = [
+  card(callerPath, [['createCanvas', 3, 5], ['resumeCanvas', 7, 10]]),
+  card('test/reader/session.test.mjs', [['verifySession', 8, 16]]),
+];
+const callees = [
+  card(calleePath, [['createHistory', 3, 5]]),
+  card('src/workspace/resolve.mjs', [['resolveWorkspace', 6, 14], ['currentDirectory', 18, 21]]),
+];
+const wire = (from, to, lines, certainty = 'resolved') => ({ from: from.id, to: to.id, lines, certainty });
+const [start, create, open, select, clear] = center.functions;
+const graph = { kind: 'graph', path: mainPath, language: 'javascript', center, callers, callees, edges: [
+  wire(callers[0].functions[0], start, [4]), wire(callers[0].functions[1], start, [9]),
+  wire(callers[1].functions[0], open, [10, 13], 'name-match'),
+  wire(start, create, [9]), wire(start, open, [11]), wire(start, select, [13]), wire(open, clear, [27]),
+  wire(start, callees[0].functions[0], [6]), wire(start, callees[1].functions[0], [7]),
+  wire(start, callees[1].functions[1], [7], 'name-match'),
+], unresolvedCalls: 3, indexedFiles: 350, truncated: true };
+
+const staticFiles = new Map([
+  ['', ['../../src/ui/index.html', 'text/html']],
+  ['logo.svg', ['../../assets/logo.svg', 'image/svg+xml']],
+  ['style.css', ['../../src/ui/style.css', 'text/css']],
+  ...['app', 'i18n', 'dom', 'tree', 'code', 'graph'].map(name =>
+    [`${name}.mjs`, [`../../src/ui/${name}.mjs`, 'text/javascript']]),
+  ...['questions', 'snippet'].map(name => [`shared/${name}.mjs`, [`../../src/shared/${name}.mjs`, 'text/javascript']]),
+]);
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+export async function startMock({ focus = null, prefs: initialPrefs = {}, askDelay = 0, askFailures = 0, extraFiles = 0 } = {}) {
+  let prefs = { lang: 'en', sidebarPinned: false, sidebarWidth: 248, ...initialPrefs };
+  const workspaceFiles = extraFiles ? [...files, ...Array.from({ length: extraFiles }, (_, i) => `vendor/flat/fixture-${i}.mjs`)] : files;
+  let workspace = { name: 'lantern-reader', root: 'Q:\\fixture\\lantern-reader', isGit: true,
+    files: workspaceFiles, truncated: false, focus };
+  const requests = { ask: [], selection: [], prefs: [], files: [] };
+  const clients = new Set();
+  function publish(event) {
+    for (const client of clients) client.write(`data: ${JSON.stringify(event)}\n\n`);
+  }
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const resource = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length) : null;
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; base-uri 'none'");
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const json = (data, status = 200) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(data));
+    };
+    const error = (code, status) => json({ error: { code, message: code } }, status);
+    try {
+      if (resource === 'events' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+        res.write(': connected\n\n');
+        clients.add(res);
+        res.on('close', () => clients.delete(res));
+        return;
+      }
+      if (req.method === 'POST') {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (resource === 'api/ask') {
+          requests.ask.push(body);
+          if (askDelay) await delay(askDelay);
+          if (askFailures > 0) {
+            askFailures--;
+            return error('send_failed', 500);
+          }
+          return json({ ok: true });
+        }
+        if (resource === 'api/selection') {
+          requests.selection.push(body);
+          return json({ ok: true });
+        }
+        if (resource === 'api/prefs') {
+          requests.prefs.push(body);
+          prefs = { ...prefs, ...body };
+          return json(prefs);
+        }
+        if (resource === 'api/workspace') {
+          if (!/^(?:[a-z]:[\\/]|\/)/i.test(body.root)) return error('bad_request', 400);
+          workspace = { ...workspace, name: body.root.split(/[\\/]/).filter(Boolean).at(-1), root: body.root,
+            files: /empty$/i.test(body.root) ? [] : workspaceFiles, focus: null };
+          publish({ type: 'workspace-changed' });
+          return json(workspace);
+        }
+      }
+      if (req.method === 'GET') {
+        if (resource === 'api/workspace') return json(workspace);
+        if (resource === 'api/prefs') return json(prefs);
+        if (resource === 'api/file') {
+          const path = url.searchParams.get('path');
+          requests.files.push(path);
+          if (path === slowPath) await delay(450);
+          if (!workspace.files.includes(path)) return error('not_found', 404);
+          return json(fileViews.get(path) ?? view(path, ['// Fixture file', '', 'export function example() {}']));
+        }
+        if (resource === 'api/callgraph') {
+          const path = url.searchParams.get('path');
+          if (!workspace.files.includes(path)) return error('not_found', 404);
+          await delay(150);
+          if (path === mainPath) return json(graph);
+          const file = fileViews.get(path);
+          return json(file?.hasCallGraph ? { ...graph, path, center: card(path, []), callers: [],
+            callees: [], edges: [], unresolvedCalls: 0, truncated: false } : { kind: 'unsupported', path, language: file?.language ?? '' });
+        }
+        const asset = staticFiles.get(resource);
+        if (asset) {
+          const [file, type] = asset;
+          res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` });
+          res.end(await readFile(new URL(file, import.meta.url)));
+          return;
+        }
+      }
+      error('not_found', 404);
+    } catch {
+      if (!res.headersSent) error('internal', 500);
+      else res.end();
+    }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  return { url: `http://127.0.0.1:${server.address().port}${prefix}`, requests, publish, clients,
+    close: () => new Promise(resolve => {
+      for (const client of clients) client.end();
+      server.close(resolve);
+      server.closeAllConnections();
+    }),
+  };
+}
