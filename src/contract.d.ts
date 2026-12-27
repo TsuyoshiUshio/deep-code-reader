@@ -81,7 +81,7 @@ export type Question = { kind: "preset"; id: string } | { kind: "free"; text: st
 /** POST api/selection { selection: Selection | null } -> { ok: true }. Lets the agent read what the user selected. */
 
 /** GET api/prefs, POST api/prefs (Partial<Prefs>) -> Prefs. Stored on disk: the port, and so localStorage, changes per launch. */
-export interface Prefs { lang: Lang | null; sidebarPinned: boolean; sidebarWidth: number }
+export interface Prefs { lang: Lang | null; sidebarPinned: boolean; sidebarWidth: number; askMinimized: boolean }
 
 /** GET events: Server-Sent Events, each `data:` is a ServerEvent. */
 export type ServerEvent = { type: "focus"; selection: FileFocus } | { type: "workspace-changed" };

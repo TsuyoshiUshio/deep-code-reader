@@ -192,6 +192,77 @@ test('preset payload, IME Enter, single sending and retry', async t => {
   assert.deepEqual(server.requests.ask.at(-1), { ...preset, question: { kind: 'free', text: 'この行の意図は？' } });
 });
 
+test('minimizing uncovers the code and persists until the popup is reopened', async t => {
+  const { page } = await fixture(t);
+  const popup = page.getByRole('region', { name: 'Actions for selected lines' });
+  const minimize = page.getByRole('button', { name: 'Minimize question popup' });
+  const restore = page.getByRole('button', { name: /^Reopen question popup/ });
+  const draft = page.getByRole('textbox', { name: 'Ask about these lines…' });
+  await draft.fill('Why this condition?');
+  const bounds = await popup.boundingBox();
+  await minimize.focus();
+  await page.keyboard.press('Enter');
+  await restore.waitFor();
+  assert.equal(await popup.isVisible(), false);
+  assert.equal(await restore.evaluate(node => node === document.activeElement), true);
+  assert.match(await restore.innerText(), /session\.mjs:5-8/);
+  assert.equal(await gutter(page, 5).getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x + 20, y + 20)?.closest('.code-row'), bounds), true);
+
+  await gutter(page, 4).click();
+  assert.equal(await popup.isVisible(), false);
+  assert.match(await restore.innerText(), /session\.mjs:4/);
+  await page.getByRole('tab', { name: 'Call graph' }).click();
+  assert.equal(await restore.isVisible(), false);
+  await page.getByRole('tab', { name: 'Code' }).click();
+  await restore.focus();
+  await page.keyboard.press('Space');
+  await popup.waitFor();
+  assert.equal(await minimize.evaluate(node => node === document.activeElement), true);
+  assert.equal(await draft.inputValue(), 'Why this condition?');
+
+  const saved = page.waitForResponse(response =>
+    response.url().endsWith('/api/prefs') && response.request().postDataJSON()?.askMinimized === true);
+  await minimize.click();
+  assert.ok((await saved).ok());
+  await page.reload();
+  await restore.waitFor();
+  assert.equal(await popup.isVisible(), false);
+
+  await page.keyboard.press('Escape');
+  await restore.waitFor({ state: 'hidden' });
+  await gutter(page, 4).click();
+  await restore.waitFor();
+  await restore.click();
+  const cleared = page.waitForResponse(response =>
+    response.url().endsWith('/api/selection') && response.request().postDataJSON()?.selection === null);
+  await popup.getByRole('button', { name: 'Close question popup' }).click();
+  await popup.waitFor({ state: 'hidden' });
+  assert.equal(await gutter(page, 4).getAttribute('aria-pressed'), 'false');
+  assert.equal(await gutter(page, 4).evaluate(node => node === document.activeElement), true);
+  assert.ok((await cleared).ok());
+  await gutter(page, 4).press('Enter');
+  await popup.waitFor();
+});
+
+test('the minimized button shows a send failure and reopening keeps retry available', async t => {
+  const { page } = await fixture(t, { prefs: { lang: 'ja' }, askFailures: 1 });
+  const { promise: pending, resolve: hold } = Promise.withResolvers();
+  await page.route('**/api/ask', hold);
+  await page.locator('[data-preset="explain"]').click();
+  const route = await pending;
+  await page.getByRole('button', { name: '質問ポップアップを最小化' }).click();
+  const minimized = page.getByRole('button', { name: /^質問ポップアップを開く/ });
+  await minimized.waitFor();
+  assert.doesNotMatch(await minimized.innerText(), /送信失敗/);
+  await route.continue();
+  const restore = page.getByRole('button', { name: /質問ポップアップを開く.*送信できませんでした/ });
+  await restore.waitFor();
+  assert.match(await restore.innerText(), /送信失敗/);
+  await restore.click();
+  await page.getByRole('button', { name: '再試行' }).waitFor();
+});
+
 test('graph jumps to call site and function; keyboard history restores selected line', async t => {
   const { page } = await fixture(t);
   await page.getByRole('tab', { name: 'Call graph' }).click();
@@ -286,6 +357,9 @@ test('a narrow canvas keeps the first selected line clear and offers graph lane 
       toolbar.right <= innerWidth;
   });
   await toolbar.getByRole('button', { name: 'チャット用にコピー' }).waitFor();
+  assert.ok(await toolbar.evaluate(node => node.scrollWidth === node.clientWidth));
+  await toolbar.getByRole('button', { name: '質問ポップアップを最小化' }).waitFor();
+  await toolbar.getByRole('button', { name: '質問ポップアップを閉じる' }).waitFor();
   await page.locator('#sidebar-pin').click();
   await page.getByRole('tab', { name: 'コールグラフ' }).click();
   const lane = name => page.locator('.graph-lanes').getByRole('button', { name });

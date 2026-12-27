@@ -65,9 +65,9 @@ function styleRules(table) {
   return sheet;
 }
 
-export function createCode({ get, toolbar, select }) {
+export function createCode({ get, toolbar, restoreAsk, select }) {
   const scroll = el('div', { class: 'code-scroll', tabindex: '0', role: 'region', id: 'source-code' });
-  const root = el('div', { class: 'code-stage' }, scroll, toolbar);
+  const root = el('div', { class: 'code-stage' }, scroll, toolbar, restoreAsk);
   const body = el('div', { class: 'source' });
   scroll.append(body);
   let lines = [];
@@ -80,8 +80,8 @@ export function createCode({ get, toolbar, select }) {
 
   function placeToolbar() {
     frame = 0;
-    const { selection, tab } = get();
-    if (!selection || !lines.length || tab !== 'code') return;
+    if (toolbar.hidden) return;
+    const { selection } = get();
     const padding = 8;
     const viewport = root.clientHeight;
     const height = Math.min(toolbar.scrollHeight + 2, viewport - padding * 2);
@@ -258,5 +258,5 @@ export function createCode({ get, toolbar, select }) {
     focusLine(next);
     if (event.shiftKey) choose(get().anchor ?? line, next);
   });
-  return { root, scroll, mount, translate, paint, jump, schedule };
+  return { root, scroll, mount, translate, paint, jump, focusLine, schedule };
 }

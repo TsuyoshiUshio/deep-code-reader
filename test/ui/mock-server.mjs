@@ -161,7 +161,7 @@ const staticFiles = new Map([
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 export async function startMock({ focus = null, prefs: initialPrefs = {}, askDelay = 0, askFailures = 0, extraFiles = 0 } = {}) {
-  let prefs = { lang: 'en', sidebarPinned: false, sidebarWidth: 248, ...initialPrefs };
+  let prefs = { lang: 'en', sidebarPinned: false, sidebarWidth: 248, askMinimized: false, ...initialPrefs };
   const workspaceFiles = extraFiles ? [...files, ...Array.from({ length: extraFiles }, (_, i) => `vendor/flat/fixture-${i}.mjs`)] : files;
   let workspace = { name: 'lantern-reader', root: 'Q:\\fixture\\lantern-reader', isGit: true,
     files: workspaceFiles, truncated: false, focus };

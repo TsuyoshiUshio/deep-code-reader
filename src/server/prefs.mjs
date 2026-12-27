@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 /** @type {import('../contract.js').Prefs} */
-const defaults = { lang: null, sidebarPinned: true, sidebarWidth: 280 };
+const defaults = { lang: null, sidebarPinned: true, sidebarWidth: 280, askMinimized: false };
 const queues = new Map();
 
 function merge(before, patch) {
@@ -12,6 +12,7 @@ function merge(before, patch) {
     lang: [null, 'en', 'ja'].includes(patch?.lang) ? patch.lang : before.lang,
     sidebarPinned: typeof patch?.sidebarPinned === 'boolean' ? patch.sidebarPinned : before.sidebarPinned,
     sidebarWidth: Number.isFinite(patch?.sidebarWidth) ? Math.max(180, Math.min(560, Math.round(patch.sidebarWidth))) : before.sidebarWidth,
+    askMinimized: typeof patch?.askMinimized === 'boolean' ? patch.askMinimized : before.askMinimized,
   };
 }
 

@@ -19,6 +19,7 @@ After installation, start or reload a Copilot App session. Ask Copilot to open *
 
 1. Select a file in the file list.
 2. Select one or more lines. Copy the selection, choose a preset question, or write your own.
+   Minimize the question popup to read the code, then reopen it from the button at the bottom right. Close the popup to clear the selection.
 3. Open the call graph to follow a call to its definition or see which other files call into the current file.
 
 Markdown files open in **Preview** unless you specify a line range. Switch to **Code** to read the source. Preview shows images from the workspace. It does not load remote images.

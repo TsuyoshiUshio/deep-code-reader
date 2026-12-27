@@ -8,7 +8,7 @@ import { createPreview } from './preview.mjs';
 import { createTree } from './tree.mjs';
 
 const defaultLang = navigator.language.toLowerCase().startsWith('ja') ? 'ja' : 'en';
-const defaultPrefs = { lang: null, sidebarPinned: false, sidebarWidth: 256 };
+const defaultPrefs = { lang: null, sidebarPinned: false, sidebarWidth: 256, askMinimized: false };
 const blank = phase => ({ phase, path: null, data: null, request: 0 });
 const treeStart = () => ({ active: null, expanded: new Set(), query: '' });
 const emptyHistory = () => ({ entries: [], cursor: -1 });
@@ -102,6 +102,20 @@ const reference = el('code', { class: 'selection-ref' });
 const copy = button('', 'copy', copySelection, { className: 'copy-button', id: 'copy-selection' });
 const copyWord = el('span');
 copy.append(copyWord);
+const minimizeAsk = button('', 'minimize', () => setAskMinimized(true), {
+  iconOnly: true, className: 'icon-button ask-window-button', 'aria-controls': 'selection-toolbar', 'aria-expanded': 'true',
+});
+const closeAsk = button('', 'close', () => {
+  const line = state.selection.start;
+  clearSelection();
+  code.focusLine(line);
+}, { iconOnly: true, className: 'icon-button ask-window-button' });
+const collapsedReference = el('code', { class: 'restore-ref' });
+const collapsedError = el('span', { class: 'collapsed-error', hidden: true });
+const restoreAsk = button('', null, () => setAskMinimized(false), {
+  className: 'restore-ask', hidden: true, 'aria-controls': 'selection-toolbar', 'aria-expanded': 'false',
+});
+restoreAsk.append(collapsedReference, collapsedError, icon('expand'));
 const presetButtons = QUESTIONS.map(({ id }) => button('', null, () => ask({ kind: 'preset', id }), {
   className: 'preset', 'data-preset': id,
 }));
@@ -111,10 +125,11 @@ const actionMessage = el('span', { class: 'action-message', role: 'status' });
 const retryAsk = button('', null, () => submitAsk(state.ask.payload), { className: 'retry-ask', hidden: true });
 const actionStatus = el('div', { class: 'action-status', hidden: true }, actionMessage, retryAsk);
 const selectionToolbar = el('section', { class: 'selection-toolbar', id: 'selection-toolbar', hidden: true },
-  el('div', { class: 'selection-head' }, el('div', { class: 'selection-caption' }, icon('lines'), reference), copy),
+  el('div', { class: 'selection-head' }, el('div', { class: 'selection-caption' }, icon('lines'), reference),
+    copy, minimizeAsk, closeAsk),
   el('div', { class: 'presets' }, ...presetButtons),
   el('div', { class: 'free-row' }, free, send), actionStatus);
-const code = createCode({ get, toolbar: selectionToolbar, select: setSelection });
+const code = createCode({ get, toolbar: selectionToolbar, restoreAsk, select: setSelection });
 const preview = createPreview(openFile);
 const codePanel = el('div', { class: 'tabpanel', role: 'tabpanel', id: 'panel-code', 'aria-labelledby': 'tab-code' });
 const graphPanel = el('div', { class: 'tabpanel', role: 'tabpanel', id: 'panel-graph', 'aria-labelledby': 'tab-graph', hidden: true });
@@ -141,6 +156,9 @@ function renderLabels() {
   for (const key of Object.keys(tabs)) tabs[key].replaceChildren(icon(key), document.createTextNode(t[key]));
   copyWord.textContent = t.copy;
   setLabel(copy, t.copy);
+  setLabel(minimizeAsk, t.minimizeAsk);
+  setLabel(closeAsk, t.closeAsk);
+  collapsedError.textContent = t.askNotSent;
   selectionToolbar.setAttribute('aria-label', t.selectionActions);
   free.placeholder = t.freeQuestion;
   free.setAttribute('aria-label', t.freeQuestion);
@@ -312,13 +330,14 @@ function renderGraph() {
 }
 
 function renderSelection() {
-  const { selection, ask: request, copy: clip, tab, t } = get();
+  const { selection, ask: request, copy: clip, tab, prefs, t } = get();
   const visible = Boolean(selection) && tab === 'code';
-  selectionToolbar.hidden = !visible;
+  selectionToolbar.hidden = !visible || prefs.askMinimized;
+  restoreAsk.hidden = !visible || !prefs.askMinimized;
   if (!visible) return;
   const full = formatReference(selection);
   reference.title = full;
-  reference.textContent = formatReference({ ...selection, path: basename(selection.path) });
+  reference.textContent = collapsedReference.textContent = formatReference({ ...selection, path: basename(selection.path) });
   const sending = request.phase === 'sending';
   presetButtons.forEach((node, i) => {
     node.textContent = QUESTIONS[i].label[state.lang];
@@ -326,13 +345,15 @@ function renderSelection() {
   });
   send.disabled = sending || !free.value.trim();
   const relevant = sameRange(request.payload?.selection, selection);
-  const askStatus = sending ? t.sending : relevant && request.phase === 'sent' ? t.sent :
-    relevant && request.phase === 'error' ? t.sendFailed : '';
+  const failed = relevant && request.phase === 'error';
+  const askStatus = sending ? t.sending : relevant && request.phase === 'sent' ? t.sent : failed ? t.sendFailed : '';
+  collapsedError.hidden = !failed;
+  setLabel(restoreAsk, `${t.restoreAsk}: ${full}${failed ? ` · ${t.sendFailed}` : ''}`);
   const copyStatus = sameRange(clip.selection, selection) && clip.phase === 'copied' ? t.copied :
     sameRange(clip.selection, selection) && clip.phase === 'error' ? t.copyFailed : '';
   actionStatus.hidden = !(askStatus || copyStatus);
   actionMessage.textContent = [askStatus, copyStatus].filter(Boolean).join(' · ');
-  retryAsk.hidden = sending || !relevant || request.phase !== 'error';
+  retryAsk.hidden = !failed;
   code.schedule();
 }
 
@@ -487,6 +508,11 @@ function setSelection(range, anchor = range?.start ?? null) {
   renderSelection();
 }
 
+function clearSelection() {
+  window.getSelection()?.removeAllRanges();
+  setSelection(null);
+}
+
 function openFocus(focus) {
   openFile(focus.path, 'start' in focus ? focus : null);
 }
@@ -550,6 +576,12 @@ function savePrefs(change) {
       prefsNote.hidden = false;
     }
   });
+}
+
+function setAskMinimized(askMinimized) {
+  savePrefs({ askMinimized });
+  renderSelection();
+  (askMinimized ? restoreAsk : minimizeAsk).focus({ preventScroll: true });
 }
 
 async function copySelection() {
@@ -650,10 +682,8 @@ document.addEventListener('keydown', event => {
   if (key === 'escape') {
     if (!picker.hidden && state.workspace.picker !== 'saving') toggleWorkspace(false);
     else if (state.overlay !== 'closed') toggleSidebar(false, true);
-    else if (state.selection && state.tab === 'code') {
-      window.getSelection()?.removeAllRanges();
-      setSelection(null);
-    } else return;
+    else if (state.selection && state.tab === 'code') clearSelection();
+    else return;
     event.preventDefault();
   } else if ((event.ctrlKey || event.metaKey) && !event.altKey && ['b', 'p'].includes(key)) {
     event.preventDefault();

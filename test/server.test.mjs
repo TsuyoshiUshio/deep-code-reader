@@ -51,8 +51,14 @@ test('loopback API serves every route, relays disk selections and closes SSE', {
   assert.equal((await get('api/file?path=main.js')).preview, null);
   assert.equal((await get('api/callgraph?path=main.js')).edges[0].to, 'main.js#run@1');
   assert.equal((await get('api/prefs')).lang, null);
+  assert.equal((await get('api/prefs')).askMinimized, false);
   assert.equal((await post('prefs', { sidebarWidth: 900, lang: 'ja' }).then((r) => r.json())).sidebarWidth, 560);
   assert.equal((await get('api/prefs')).lang, 'ja');
+  assert.equal((await post('prefs', { askMinimized: true }).then(r => r.json())).askMinimized, true);
+  assert.equal((await post('prefs', { askMinimized: 'false' }).then(r => r.json())).askMinimized, true);
+  assert.equal((await get('api/prefs')).askMinimized, true);
+  await post('prefs', { askMinimized: false });
+  assert.equal((await get('api/prefs')).askMinimized, false);
   assert.equal((await req('shared/snippet.mjs')).status, 200);
   const logo = await req('logo.svg');
   assert.equal(logo.status, 200);

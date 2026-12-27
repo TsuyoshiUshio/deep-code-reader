@@ -234,18 +234,34 @@ kbd {
 .selection-toolbar {
   position: absolute; z-index: 2; left: calc(var(--gutter) + 8px); top: 8px; width: min(460px, calc(100% - var(--gutter) - 16px));
   border: 1px solid var(--rule); border-top-color: var(--lantern); border-radius: 9px; padding: 8px;
-  display: grid; gap: 6px; background: var(--surface); box-shadow: 0 5px 18px var(--shadow);
+  display: grid; gap: 6px; container-type: inline-size; background: var(--surface); box-shadow: 0 5px 18px var(--shadow);
   max-height: calc(100% - 16px); overflow: auto; font: 13px/1.45 var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
 }
 .selection-head, .selection-caption, .free-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.selection-head { justify-content: space-between; }
 .selection-caption { flex: 1; color: var(--lantern-ink); }
 .selection-caption svg { width: 14px; height: 14px; }
-.selection-ref { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 600 12px var(--mono); }
+.selection-ref, .restore-ref { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 600 12px var(--mono); }
 .copy-button, .preset, .retry-ask { white-space: nowrap; border-radius: 5px; border: 1px solid var(--rule); font-size: 11px; }
 .copy-button { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; color: var(--blue); font-weight: 650; }
 .copy-button svg { width: 13px; height: 13px; }
 .copy-button:hover, .preset:hover, .retry-ask:hover { background: var(--hover); }
+.ask-window-button { flex: none; width: 23px; height: 24px; }
+@container (max-width: 235px) {
+  .copy-button span { display: none; }
+}
+@container (max-width: 170px) {
+  .selection-caption svg { display: none; }
+  .selection-head { gap: 4px; }
+}
+.code-stage > .restore-ask {
+  position: absolute; z-index: 2; inset-inline-end: 24px; inset-block-end: 24px;
+  display: flex; align-items: center; gap: 6px; max-width: calc(100% - 48px); padding: 5px 8px;
+  border: 1px solid var(--rule); border-radius: 6px; color: var(--lantern-ink);
+  background: var(--surface); box-shadow: 0 3px 10px var(--shadow);
+}
+.restore-ask:hover { background: var(--well); }
+.restore-ask:has(.collapsed-error:not([hidden])) { border-color: var(--lantern); background: var(--lantern-wash); }
+.collapsed-error { flex: none; font: 650 11px var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif); }
 .presets { display: flex; flex-wrap: wrap; gap: 4px; }
 .preset, .retry-ask { padding: 3px 6px; background: var(--well); }
 .free-row input { flex: 1; width: 100%; font-size: 12px; padding: 5px 7px; }
