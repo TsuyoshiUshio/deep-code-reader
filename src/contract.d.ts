@@ -1,0 +1,84 @@
+/**
+ * The boundary between the extension process (src/server) and the canvas (src/ui).
+ * All paths are workspace-relative with "/" separators. All lines are 1-based and inclusive.
+ * Every URL lives under an unguessable prefix: http://127.0.0.1:<port>/<token>/
+ * Errors are { error: { code: ErrorCode, message: string } } with a 4xx or 5xx status.
+ */
+export type Lang = "ja" | "en";
+export type ErrorCode = "not_found" | "outside_workspace" | "bad_request" | "send_failed" | "internal";
+
+export interface LineRange { start: number; end: number }
+export interface Selection extends LineRange { path: string }
+
+/** GET api/workspace, and the response of POST api/workspace { root: string } (absolute path). */
+export interface Workspace {
+  root: string;
+  name: string;
+  isGit: boolean;
+  files: string[];
+  /** True when the file list hit its cap. */
+  truncated: boolean;
+  /** What open_canvas or open_file asked to show, if anything. */
+  focus: Selection | null;
+}
+
+/** GET api/file?path= */
+export type FileView =
+  | { kind: "code"; path: string; language: string; languageLabel: string; bytes: number;
+      /** False when the file was too large to tokenize; every token then uses style 0. */
+      highlighted: boolean;
+      styles: TokenStyle[];
+      /** lines[i] is a list of [styleIndex, text]. Concatenated text is the exact source line without its newline. */
+      lines: [number, string][][];
+      /** False for data languages such as JSON, YAML and HCL. */
+      hasCallGraph: boolean }
+  | { kind: "binary" | "too-large"; path: string; bytes: number };
+
+export interface TokenStyle { light: string; dark: string; italic?: true; bold?: true }
+
+/** GET api/callgraph?path= */
+export type CallGraph =
+  | { kind: "unsupported"; path: string; language: string }
+  | { kind: "graph"; path: string; language: string;
+      center: FileCard;
+      /** Other files that call into center, and other files center calls. A file may be in both. */
+      callers: FileCard[];
+      callees: FileCard[];
+      edges: CallEdge[];
+      /** Calls in center with no definition in the workspace: libraries, builtins, or ambiguous names. */
+      unresolvedCalls: number;
+      /** Files parsed for this graph; truncated when the index hit its cap. */
+      indexedFiles: number;
+      truncated: boolean };
+
+/** Functions sorted by line. Outer cards list only functions connected to center. */
+export interface FileCard { path: string; functions: FunctionNode[] }
+export interface FunctionNode {
+  /** `${path}#${name}@${line}` */
+  id: string;
+  name: string;
+  /** "module" is the pseudo-function that owns top-level calls. */
+  kind: "function" | "method" | "class" | "module";
+  line: number;
+  endLine: number;
+}
+export interface CallEdge {
+  from: string;
+  to: string;
+  /** Call-site lines, in the file of `from`. */
+  lines: number[];
+  /** "resolved": same file or an imported file. "name-match": the only definition with that name in the workspace. */
+  certainty: "resolved" | "name-match";
+}
+
+/** POST api/ask -> { ok: true } once the message is accepted by the session. */
+export interface AskRequest { selection: Selection; question: Question; lang: Lang }
+export type Question = { kind: "preset"; id: string } | { kind: "free"; text: string };
+
+/** POST api/selection { selection: Selection | null } -> { ok: true }. Lets the agent read what the user selected. */
+
+/** GET api/prefs, POST api/prefs (Partial<Prefs>) -> Prefs. Stored on disk: the port, and so localStorage, changes per launch. */
+export interface Prefs { lang: Lang | null; sidebarPinned: boolean; sidebarWidth: number }
+
+/** GET events: Server-Sent Events, each `data:` is a ServerEvent. */
+export type ServerEvent = { type: "focus"; selection: Selection } | { type: "workspace-changed" };

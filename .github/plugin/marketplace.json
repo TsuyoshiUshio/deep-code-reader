@@ -1,0 +1,13 @@
+{
+  "name": "deep-code-reader",
+  "metadata": { "description": "Deep Code Reader canvas for GitHub Copilot.", "version": "0.1.0" },
+  "owner": { "name": "Tsuyoshi Ushio" },
+  "plugins": [
+    {
+      "name": "deep-code-reader",
+      "description": "A canvas for reading the code in your session. Select lines, ask Copilot in one click, and follow the call graph.",
+      "version": "0.1.0",
+      "source": "."
+    }
+  ]
+}

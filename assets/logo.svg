@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Deep Code Reader">
+  <defs>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b6cf2"/>
+      <stop offset=".55" stop-color="#14328f"/>
+      <stop offset="1" stop-color="#0a1340"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#ffd58a"/>
+      <stop offset=".35" stop-color="#ffb84d" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#ffb84d" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#sea)"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="9">
+    <path d="M43 30 17 56l26 26" stroke="#fff"/>
+    <path d="m85 30 26 26-26 26" stroke="#fff"/>
+    <path d="M50 44l14 12 14-12" stroke="#8fd0ff"/>
+    <path d="M50 63l14 12 14-12" stroke="#8fd0ff" stroke-opacity=".6"/>
+  </g>
+  <circle cx="64" cy="98" r="22" fill="url(#glow)"/>
+  <circle cx="64" cy="98" r="6.5" fill="#fff3d9"/>
+</svg>
