@@ -37,12 +37,12 @@ const heading = (tagName, { id, align }) => ({
 });
 
 export function renderMarkdown(text, file = '') {
-  const source = text.replace(/^---[ \t]*\r?\n(?:[^\n]*\n)*?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/, '\n');
+  const source = text.replace(/^---[ \t]*\r?\n(?=[\w-]+[ \t]*:)(?:[^\n]*\n)*?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/, '\n');
   return sanitizeHtml(markdown.render(source), {
     allowedTags,
     allowedAttributes: {
       a: ['href', 'title', 'target', 'rel', 'data-workspace-link'], img: ['src', 'alt', 'title', 'width', 'height'],
-      input: ['type', 'disabled', 'checked'], ol: ['start'], details: ['open'],
+      span: ['title'], input: ['type', 'disabled', 'checked'], ol: ['start'], details: ['open'],
       ...Object.fromEntries(headings.map(tag => [tag, ['id']])),
       '*': [{ name: 'align', values: ['left', 'center', 'right'] }],
     },
@@ -63,8 +63,7 @@ export function renderMarkdown(text, file = '') {
       img: (_, { src = '', alt = '', title, width, height }) => {
         src = src.trim();
         if (/^https?:/i.test(src) || src.startsWith('//')) {
-          return { tagName: 'a', attribs: { href: src.startsWith('//') ? `https:${src}` : src,
-            target: '_blank', rel: 'noopener noreferrer' }, text: alt };
+          return { tagName: 'span', attribs: { title: src }, text: alt };
         }
         const local = src && !src.startsWith('#') && workspaceLink(src, file);
         if (!local?.path) return { tagName: 'span', attribs: {}, text: alt };

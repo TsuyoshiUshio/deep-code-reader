@@ -54,9 +54,7 @@ test('Markdown opens in Preview, keeps source in Code, and uses only visible tab
   const task = preview.getByRole('checkbox');
   assert.equal(await task.isChecked(), true);
   assert.equal(await task.isDisabled(), true);
-  const remote = preview.getByRole('link', { name: 'Remote badge' });
-  assert.equal(await remote.getAttribute('target'), '_blank');
-  assert.equal(await remote.getAttribute('rel'), 'noopener noreferrer');
+  assert.equal(await preview.getByText('Remote badge').getAttribute('title'), 'https://example.test/badge.png');
   assert.equal(await preview.locator('img, script, iframe, style, [onerror], [style], [id="tab-code"]').count(), 0);
   assert.equal(await preview.getByText('Unsafe link').getAttribute('href'), null);
   assert.deepEqual(external, []);

@@ -155,9 +155,15 @@ test('Markdown preview strips active HTML and only loads workspace images', () =
   assert.match(preview, /<p align="center">safe<br \/><kbd>Enter<\/kbd><\/p>/);
   assert.match(preview, /<a>bad<\/a>/);
   assert.match(preview, /<img src="api\/asset\?path=media%2Fone\+two.png" alt="local" \/>/);
-  assert.match(preview, /<a href="https:\/\/example.test\/remote.svg" target="_blank" rel="noopener noreferrer">&lt;badge&gt;<\/a>/);
+  assert.match(preview, /<span title="https:\/\/example.test\/remote.svg">&lt;badge&gt;<\/span>/);
   assert.match(preview, /<span>embedded<\/span>/);
   assert.match(preview, /<details open><summary>More<\/summary>body<\/details>/);
+});
+
+test('Markdown preview keeps badge links and content after a leading rule', () => {
+  assert.match(renderMarkdown('[![build](https://img.test/b.svg)](https://ci.test/run)'),
+    /<a href="https:\/\/ci.test\/run"[^>]*><span title="https:\/\/img.test\/b.svg">build<\/span><\/a>/);
+  assert.match(renderMarkdown('---\n\nIntro\n\n---\n\nBody'), /<hr \/>\s*<p>Intro<\/p>/);
 });
 
 test('workspace images use the guarded file lookup and a sandboxed response', async (t) => {
