@@ -28,6 +28,7 @@ const { outputFiles, metafile } = await build({
 output.set('extension.mjs', Buffer.from(outputFiles[0].contents));
 output.set('extension.json', await readFile(path.join(root, 'src/extension.json')));
 output.set('assets/logo.svg', await readFile(paths.logo));
+output.set('assets/icon.png', await readFile(path.join(root, 'assets/icon.png')));
 await collect(paths.shared, 'shared');
 await collect(paths.ui, 'ui');
 const grammars = new Set(languages.map(({ grammar }) => grammar).filter(Boolean));

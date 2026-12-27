@@ -6,7 +6,7 @@
       "id": "deep-code-reader",
       "displayName": "Deep Code Reader",
       "description": "Browse the current workspace, select code to ask Copilot about, and follow a file’s call graph.",
-      "icon": "assets/logo.svg",
+      "icon": "assets/icon.png",
       "inputSchema": {
         "type": "object",
         "properties": {

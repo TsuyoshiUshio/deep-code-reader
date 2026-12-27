@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import * as module from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -31,6 +31,8 @@ try {
   assert.ok(!(await readdir(copied)).includes('node_modules'));
   await import(pathToFileURL(path.join(copied, 'extension.mjs')).href);
   const canvas = globalThis.canvas;
+  assert.match(canvas.icon, /\.png$/);
+  assert.equal((await readFile(path.join(copied, canvas.icon))).subarray(1, 4).toString(), 'PNG');
   const ctx = { sessionId: 'smoke', instanceId: 'first', session: { workingDirectory: sandbox } };
   const { url } = await canvas.open(ctx);
   running.push(ctx);
