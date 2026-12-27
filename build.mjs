@@ -29,10 +29,7 @@ output.set('extension.mjs', Buffer.from(outputFiles[0].contents));
 output.set('extension.json', await readFile(path.join(root, 'src/extension.json')));
 output.set('assets/logo.svg', await readFile(paths.logo));
 await collect(paths.shared, 'shared');
-try { await collect(paths.ui, 'ui'); } catch (error) {
-  if (error.code !== 'ENOENT' || error.path !== paths.ui) throw error;
-  output.set('ui/index.html', Buffer.from('<!doctype html><meta charset="utf-8"><title>Deep Code Reader</title><p>Build again once the reader UI is available.</p>\n'));
-}
+await collect(paths.ui, 'ui');
 const grammars = new Set(languages.map(({ grammar }) => grammar).filter(Boolean));
 const binaries = ['web-tree-sitter.wasm', ...[...grammars].map((grammar) => `tree-sitter-${grammar}.wasm`)];
 for (const file of binaries) output.set(`wasm/${file}`, await readFile(paths.wasm(file)));

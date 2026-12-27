@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "deep-code-reader",
+      "displayName": "Deep Code Reader",
+      "description": "Browse the current workspace, select code to ask Copilot about, and follow a file’s call graph.",
+      "icon": "assets/logo.svg",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "root": { "type": "string" },
+          "path": { "type": "string" },
+          "startLine": { "type": "integer", "minimum": 1 },
+          "endLine": { "type": "integer", "minimum": 1 }
+        },
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "name": "open_file",
+          "description": "Focus a file and optional line range in the open reader.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "path": { "type": "string" },
+              "startLine": { "type": "integer", "minimum": 1 },
+              "endLine": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["path"],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "get_selection",
+          "description": "Read the text and line range the user selected, or null if nothing is selected."
+        },
+        {
+          "name": "get_call_graph",
+          "description": "Read the call graph centered on a workspace-relative file.",
+          "inputSchema": {
+            "type": "object",
+            "properties": { "path": { "type": "string" } },
+            "required": ["path"],
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  ]
+}

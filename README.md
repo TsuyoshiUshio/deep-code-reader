@@ -6,11 +6,9 @@ Deep Code Reader is a GitHub Copilot App canvas for reading the code in your ses
 
 ## Install from a checkout
 
-Build the plugin with Node.js 22 or later and Git. Substitute your checkout's absolute path for `<path>`.
+The built extension is committed, so installing needs no npm step. Substitute your checkout's absolute path for `<path>`.
 
 ```sh
-npm ci
-npm run build
 copilot plugin marketplace add "<path>"
 copilot plugin install deep-code-reader@deep-code-reader
 ```
@@ -35,6 +33,8 @@ The reader lists up to 20,000 workspace files and indexes up to 3,000 parseable 
 
 ## Develop locally
 
+Development needs Node.js 22 or later. The UI tests need Microsoft Edge.
+
 ```sh
 npm ci
 npm test
@@ -43,6 +43,6 @@ npm run build
 node test/bundle-smoke.mjs
 ```
 
-Open the URL printed by `npm run dev`. Pass `--port N` after the workspace path to choose a port. Ask requests print to the terminal in dev mode. If the UI source is absent, the production build includes a placeholder page.
+Open the URL printed by `npm run dev`. Pass `--port N` after the workspace path to choose a port. Ask requests print to the terminal in dev mode.
 
-The output is `extensions/deep-code-reader`. Release commits that publish a built copy must force-add that generated directory. Run `node build.mjs --check` to verify that the output in `HEAD` matches the current source. A source-only branch fails this check until the built copy is committed.
+The output is `extensions/deep-code-reader`. Commit it with the source change that produced it. Run `node build.mjs --check` after committing to verify that the output in `HEAD` matches the source.

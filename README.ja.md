@@ -6,11 +6,9 @@ Deep Code Reader は、セッション内のコードを読むための GitHub C
 
 ## チェックアウトからインストールする
 
-Node.js 22 以降と Git が必要です。`<path>` をチェックアウト先の絶対パスに置き換えてください。
+ビルド済みの拡張機能をコミットしてあるので、npm の手順は不要です。`<path>` をチェックアウト先の絶対パスに置き換えてください。
 
 ```sh
-npm ci
-npm run build
 copilot plugin marketplace add "<path>"
 copilot plugin install deep-code-reader@deep-code-reader
 ```
@@ -35,6 +33,8 @@ ES モジュールの相対インポート、Python の静的なモジュール�
 
 ## ローカルで開発する
 
+Node.js 22 以降が必要です。UI のテストには Microsoft Edge を使います。
+
 ```sh
 npm ci
 npm test
@@ -43,6 +43,6 @@ npm run build
 node test/bundle-smoke.mjs
 ```
 
-`npm run dev` が表示する URL を開きます。ポートを指定するには、ワークスペースのパスの後ろに `--port N` を付けてください。開発モードでは質問がターミナルに出力されます。UI のソースがない場合、ビルドには仮のページが入ります。
+`npm run dev` が表示する URL を開きます。ポートを指定するには、ワークスペースのパスの後ろに `--port N` を付けてください。開発モードでは質問がターミナルに出力されます。
 
-ビルド先は `extensions/deep-code-reader` です。リリース用のコミットには、生成したディレクトリを `git add -f` で追加してください。`node build.mjs --check` は、`HEAD` のビルド結果と現在のソースから生成した結果を比較します。ビルド結果をコミットしていないブランチでは失敗します。
+ビルド先は `extensions/deep-code-reader` です。ソースの変更と一緒にコミットしてください。コミット後に `node build.mjs --check` を実行すると、`HEAD` のビルド結果が現在のソースと一致するか確認できます。
