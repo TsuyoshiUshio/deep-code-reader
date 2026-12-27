@@ -66,6 +66,15 @@ export async function locateFile(root, input, { allowAbsolute = false } = {}) {
 }
 
 export async function readLocated(file, limit = 2 * 1024 * 1024) {
+  const result = await readLocatedBytes(file, limit);
+  if (!result.data) return result;
+  const { path, bytes, mtime, data } = result;
+  if (data.includes(0)) return { kind: 'binary', path, bytes };
+  const text = data.toString('utf8').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  return { kind: 'code', path, bytes, mtime, text };
+}
+
+export async function readLocatedBytes(file, limit) {
   const { path } = file;
   if (file.bytes > limit) return { kind: 'too-large', path, bytes: file.bytes };
   let handle;
@@ -82,10 +91,7 @@ export async function readLocated(file, limit = 2 * 1024 * 1024) {
       if (!read.bytesRead) break;
       bytesRead += read.bytesRead;
     }
-    const data = buffer.subarray(0, bytesRead);
-    if (data.includes(0)) return { kind: 'binary', path, bytes: bytesRead };
-    const text = data.toString('utf8').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-    return { kind: 'code', path, bytes: bytesRead, mtime: info.mtimeMs, text };
+    return { path, bytes: bytesRead, mtime: info.mtimeMs, data: buffer.subarray(0, bytesRead) };
   } catch {
     throw missing();
   } finally {

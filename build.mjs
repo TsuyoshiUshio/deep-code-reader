@@ -21,6 +21,7 @@ const { outputFiles, metafile } = await build({
   entryPoints: ['src/extension.mjs'],
   outfile: `${target}/extension.mjs`,
   bundle: true, format: 'esm', platform: 'node', target: 'node22',
+  banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
   external: ['@microsoft/copilot-sdk/extension'],
   define: { DCR_BUNDLED: 'true' },
   minify: true, metafile: true, write: false,
@@ -44,7 +45,8 @@ const notices = [];
 for (const pkg of [...packages].sort()) {
   const directory = path.join(root, 'node_modules', pkg);
   const { version, license } = JSON.parse(await readFile(path.join(directory, 'package.json'), 'utf8'));
-  const names = (await readdir(directory)).filter((name) => /^(?:licen[cs]e|notice|third[-_ ]party[-_ ]notices)(?:\.|$)/i.test(name)).sort();
+  const names = (await readdir(directory))
+    .filter((name) => /^(?:licen[cs]e(?:-[\w-]+)?|notice|third[-_ ]party[-_ ]notices)(?:\.|$)/i.test(name)).sort();
   if (!names.length) throw new Error(`Missing license file for ${pkg}`);
   const terms = await Promise.all(names.map((name) => readFile(path.join(directory, name), 'utf8')));
   notices.push(`${pkg} ${version} (${license})\n\n${terms.map((term) => term.trim()).join('\n\n')}`);

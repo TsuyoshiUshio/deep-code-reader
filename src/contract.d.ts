@@ -9,6 +9,7 @@ export type ErrorCode = "not_found" | "outside_workspace" | "bad_request" | "sen
 
 export interface LineRange { start: number; end: number }
 export interface Selection extends LineRange { path: string }
+export type FileFocus = Selection | { path: string; start?: never; end?: never };
 
 /** GET api/workspace, and the response of POST api/workspace { root: string } (absolute path). */
 export interface Workspace {
@@ -19,7 +20,7 @@ export interface Workspace {
   /** True when the file list hit its cap. */
   truncated: boolean;
   /** What open_canvas or open_file asked to show, if anything. */
-  focus: Selection | null;
+  focus: FileFocus | null;
 }
 
 /** GET api/file?path= */
@@ -30,6 +31,8 @@ export type FileView =
       styles: TokenStyle[];
       /** lines[i] is a list of [styleIndex, text]. Concatenated text is the exact source line without its newline. */
       lines: [number, string][][];
+      /** Sanitized Markdown HTML, or null when unavailable. */
+      preview: string | null;
       /** False for data languages such as JSON, YAML and HCL. */
       hasCallGraph: boolean }
   | { kind: "binary" | "too-large"; path: string; bytes: number };
@@ -81,4 +84,4 @@ export type Question = { kind: "preset"; id: string } | { kind: "free"; text: st
 export interface Prefs { lang: Lang | null; sidebarPinned: boolean; sidebarWidth: number }
 
 /** GET events: Server-Sent Events, each `data:` is a ServerEvent. */
-export type ServerEvent = { type: "focus"; selection: Selection } | { type: "workspace-changed" };
+export type ServerEvent = { type: "focus"; selection: FileFocus } | { type: "workspace-changed" };

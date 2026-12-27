@@ -3,6 +3,7 @@ import { createOnigurumaEngine } from 'shiki/engine/oniguruma';
 import light from '@shikijs/themes/github-light-default';
 import dark from '@shikijs/themes/github-dark-default';
 import { languageFor } from './languages.mjs';
+import { renderMarkdown } from './markdown.mjs';
 
 let highlighter;
 const loads = new Map();
@@ -23,8 +24,12 @@ async function render(file) {
   if (file.kind !== 'code') return file;
   const language = languageFor(file.path);
   const styles = [plainStyle];
+  let preview = null;
+  if (language.id === 'markdown') {
+    try { preview = renderMarkdown(file.text, file.path); } catch {}
+  }
   const result = { kind: 'code', path: file.path, bytes: file.bytes, language: language.id,
-    languageLabel: language.label, hasCallGraph: !!language.grammar, styles };
+    languageLabel: language.label, hasCallGraph: !!language.grammar, styles, preview };
   const source = file.text.split('\n');
   const plain = () => ({ ...result, highlighted: false, lines: source.map((line) => line ? [[0, line]] : []) });
   if (!language.load || file.bytes > 400 * 1024 || source.some((line) => line.length > 16_384)) return plain();

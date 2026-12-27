@@ -1,9 +1,15 @@
 import { watch } from 'node:fs';
+import { extname } from 'node:path';
 import { SymbolIndex } from './callgraph.mjs';
 import { createHighlighter } from './highlight.mjs';
 import { languageFor } from './languages.mjs';
 import { buildPrompt } from './ask.mjs';
-import { ignoredWatchPath, listWorkspace, locateFile, readFile, ReaderError, workspaceRoot } from './workspace.mjs';
+import { ignoredWatchPath, listWorkspace, locateFile, readFile, readLocatedBytes, ReaderError, workspaceRoot } from './workspace.mjs';
+
+const imageTypes = new Map(Object.entries({
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
+  '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.avif': 'image/avif',
+}));
 
 const badRange = () => new ReaderError('bad_request', 'Use a valid 1-based inclusive line range.');
 
@@ -68,9 +74,12 @@ export class App {
     return { ...await this.#listing(state), focus: state.focus };
   }
 
-  async #locateFocus(root, { path, startLine = 1, endLine = startLine }) {
-    const lines = range(startLine, endLine);
+  async #locateFocus(root, { path, startLine, endLine = startLine }) {
+    const lines = range(startLine === undefined ? 1 : startLine, endLine === undefined ? 1 : endLine);
     const located = await locateFile(root, path, { allowAbsolute: true });
+    if (startLine === undefined && endLine === undefined && languageFor(located.path).id === 'markdown') {
+      return { path: located.path };
+    }
     return { path: located.path, ...lines };
   }
 
@@ -88,6 +97,17 @@ export class App {
   async file(path) {
     const { root, highlight } = this.#state;
     return highlight(await readFile(root, path));
+  }
+
+  async asset(path) {
+    const file = await locateFile(this.#state.root, path);
+    const type = imageTypes.get(extname(file.path).toLowerCase());
+    if (!type || !imageTypes.has(extname(file.physical).toLowerCase())) {
+      throw new ReaderError('not_found', 'The image was not found.');
+    }
+    const { data } = await readLocatedBytes(file, 8 * 1024 * 1024);
+    if (!data) throw new ReaderError('bad_request', 'The image is too large.');
+    return { type, data };
   }
 
   async graph(path) {

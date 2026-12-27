@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { open, symlink } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { test } from 'node:test';
 import { buildPrompt } from '../src/server/ask.mjs';
+import { renderMarkdown } from '../src/server/markdown.mjs';
 import { startServer } from '../src/server/server.mjs';
 import { fixture, put } from './helpers.mjs';
 
@@ -46,6 +48,7 @@ test('loopback API serves every route, relays disk selections and closes SSE', {
   assert.deepEqual(workspace.files, ['main.js']);
   assert.equal(workspace.focus, null);
   assert.equal((await get('api/file?path=main.js')).hasCallGraph, true);
+  assert.equal((await get('api/file?path=main.js')).preview, null);
   assert.equal((await get('api/callgraph?path=main.js')).edges[0].to, 'main.js#run@1');
   assert.equal((await get('api/prefs')).lang, null);
   assert.equal((await post('prefs', { sidebarWidth: 900, lang: 'ja' }).then((r) => r.json())).sidebarWidth, 560);
@@ -110,4 +113,65 @@ test('requests require the token and a loopback Host header', async (t) => {
   assert.equal(await status(new URL('/wrong/api/workspace', server.url), 'localhost'), 404);
   assert.equal(await status(server.url + 'api/workspace', 'localhost.attacker.test'), 403);
   assert.equal(await status(server.url + 'api/workspace', '127.0.0.1'), 200);
+});
+
+test('Markdown preview keeps source and assigns unique Japanese heading anchors', async (t) => {
+  const source = '---\ntitle: hidden metadata\n---\n# 日本語\n# 日本語\n\n- [x] Done\n- [ ] Next\n\n' +
+    '| A | B |\n|---|---|\n| a | b |\n\n~~old~~ https://example.test\n\n```js\nconst x = 1;\n```\n';
+  const root = await fixture(t, { 'README.md': source });
+  const server = await startServer({ root, focus: { path: 'README.md' }, send() {} });
+  t.after(() => server.close());
+  assert.deepEqual((await server.app.workspace()).focus, { path: 'README.md' });
+  assert.deepEqual(await server.app.focus({ path: 'README.md', startLine: 3, endLine: 5 }),
+    { path: 'README.md', start: 3, end: 5 });
+  const { lines, preview } = await fetch(server.url + 'api/file?path=README.md').then(response => response.json());
+  assert.equal(lines.map(line => line.map(([, text]) => text).join('')).join('\n'), source);
+  assert.match(preview, /<h1 id="markdown-preview-日本語">日本語<\/h1>\s*<h1 id="markdown-preview-日本語-1">日本語<\/h1>/);
+  assert.match(preview, /<li><input type="checkbox" disabled checked \/> Done<\/li>/);
+  assert.match(preview, /<li><input type="checkbox" disabled \/> Next<\/li>/);
+  assert.match(preview, /<table>[\s\S]*<td>b<\/td>[\s\S]*<\/table>/);
+  assert.match(preview, /<s>old<\/s>.*target="_blank" rel="noopener noreferrer"/);
+  assert.match(preview, /<pre><code>const x = 1;/);
+  assert.doesNotMatch(preview, /hidden metadata/);
+});
+
+test('Markdown preview strips active HTML and only loads workspace images', () => {
+  const preview = renderMarkdown([
+    '<script>script marker</script><style>style marker</style><iframe>iframe marker</iframe><form>form marker</form>',
+    '<p id="app" align="center" style="color:red">safe<br><kbd>Enter</kbd></p>',
+    '<h2 id="tab-preview">Heading</h2><a name="app" href="javascript:void(0)" onclick="marker()">bad</a>',
+    '<img src="../media/one%20two.png?ignored=1#section" onerror="marker()" alt="local">',
+    '<img src="https://example.test/remote.svg" alt="&lt;badge&gt;">',
+    '<img src="data:image/png;base64,AAAA" alt="embedded">',
+    '<details open><summary>More</summary>body</details>',
+  ].join('\n\n'), 'docs/README.md');
+  assert.doesNotMatch(preview, /<(?:script|style|iframe|form)\b|(?:onerror|onclick|style|id|name)=|javascript:|data:image|marker/);
+  assert.match(preview, /<p align="center">safe<br \/><kbd>Enter<\/kbd><\/p>/);
+  assert.match(preview, /<a>bad<\/a>/);
+  assert.match(preview, /<img src="api\/asset\?path=media%2Fone\+two.png" alt="local" \/>/);
+  assert.match(preview, /<a href="https:\/\/example.test\/remote.svg" target="_blank" rel="noopener noreferrer">&lt;badge&gt;<\/a>/);
+  assert.match(preview, /<span>embedded<\/span>/);
+  assert.match(preview, /<details open><summary>More<\/summary>body<\/details>/);
+});
+
+test('workspace images use the guarded file lookup and a sandboxed response', async (t) => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>';
+  const root = await fixture(t, { 'image.svg': svg, 'plain.txt': 'text', 'large.png': '' });
+  const external = await fixture(t, { 'image.svg': svg });
+  await symlink(external, path.join(root, 'external'), process.platform === 'win32' ? 'junction' : 'dir');
+  const large = await open(path.join(root, 'large.png'), 'r+');
+  try { await large.truncate(8 * 1024 * 1024 + 1); } finally { await large.close(); }
+  const server = await startServer({ root, send() {} });
+  t.after(() => server.close());
+  const asset = assetPath => fetch(server.url + `api/asset?${new URLSearchParams({ path: assetPath })}`);
+  const response = await asset('image.svg');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'image/svg+xml');
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(response.headers.get('content-security-policy'), "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+  assert.equal(await response.text(), svg);
+  assert.equal((await asset('plain.txt')).status, 404);
+  assert.equal((await asset('large.png')).status, 400);
+  assert.equal((await asset('../image.svg')).status, 403);
+  assert.equal((await asset('external/image.svg')).status, 403);
 });

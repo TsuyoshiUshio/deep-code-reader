@@ -12,6 +12,7 @@ const statuses = { bad_request: 400, outside_workspace: 403, not_found: 404, sen
 const bad = (message) => new ReaderError('bad_request', message);
 const missing = () => new ReaderError('not_found', 'The endpoint or asset was not found.');
 const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'";
+const assetCsp = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
 const types = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.css': 'text/css',
   '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.woff2': 'font/woff2' };
 
@@ -95,6 +96,10 @@ export async function startServer({ root, focus, send, port = 0 }) {
           else res.write(`data: ${JSON.stringify(event)}\n\n`);
         });
         res.once('close', () => { unsubscribe(); streams.delete(res); });
+      } else if (route === 'api/asset' && req.method === 'GET') {
+        const { type, data } = await app.asset(new URLSearchParams(query.join('?')).get('path'));
+        res.writeHead(200, { 'Content-Type': type, 'Content-Security-Policy': assetCsp });
+        res.end(data);
       } else if (route.startsWith('api/')) {
         const key = route.slice(4);
         if (req.method === 'GET' && Object.hasOwn(gets, key)) {

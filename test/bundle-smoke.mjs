@@ -12,6 +12,7 @@ try {
   await cp(new URL('../extensions/deep-code-reader/', import.meta.url), copied, { recursive: true });
   const workspace = path.join(sandbox, 'main.ts');
   await writeFile(workspace, 'function work(): void {}\nwork();\n');
+  await writeFile(path.join(sandbox, 'README.md'), '# Built preview\n\n- [x] Loaded\n');
   const sdk = `export const createCanvas = (spec) => spec;
     export class CanvasError extends Error {}
     export async function joinSession(options) {
@@ -62,7 +63,11 @@ try {
     body: JSON.stringify({ selection: state.focus, question: { kind: 'preset', id: 'explain' }, lang: 'en' }) });
   assert.equal(response.status, 200);
   assert.match(globalThis.sent.prompt, /work\(\);/);
-  console.log('Isolated bundle passed: assets, reopen, two instances, Shiki, Tree-sitter, selection, and ask. Only the SDK was stubbed.');
+  assert.deepEqual(await handler('open_file')({ ...ctx, input: { path: 'README.md' } }), { path: 'README.md' });
+  const readme = await fetch(url + 'api/file?path=README.md').then((r) => r.json());
+  assert.match(readme.preview, /<h1 id="markdown-preview-built-preview">Built preview<\/h1>/);
+  assert.match(readme.preview, /<input type="checkbox" disabled checked \/>/);
+  console.log('Isolated bundle passed: assets, reopen, two instances, Shiki, Tree-sitter, selection, ask, and Markdown. Only the SDK was stubbed.');
 } finally {
   await Promise.all(running.map((ctx) => globalThis.canvas.onClose(ctx)));
   await rm(sandbox, { recursive: true, force: true });
