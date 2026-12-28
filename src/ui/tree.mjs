@@ -13,6 +13,7 @@ const extensionGroup = path => {
 
 function indexTree(paths) {
   const root = { children: new Map() };
+  const filePaths = new Set(paths);
   const lookup = new Map();
   for (const path of paths) {
     const parts = path.split('/');
@@ -20,10 +21,13 @@ function indexTree(paths) {
     let prefix = '';
     parts.forEach((label, i) => {
       prefix += (prefix ? '/' : '') + label;
-      if (!parent.children.has(label)) {
-        parent.children.set(label, { key: prefix, label, children: i < parts.length - 1 ? new Map() : null });
+      const folder = i < parts.length - 1;
+      const slot = folder ? `${label}/` : label;
+      if (!parent.children.has(slot)) {
+        parent.children.set(slot, { key: folder && filePaths.has(prefix) ? `${prefix}/` : prefix,
+          label, children: folder ? new Map() : null });
       }
-      parent = parent.children.get(label);
+      parent = parent.children.get(slot);
     });
   }
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -76,7 +80,7 @@ function searchFiles(index, raw) {
   })) };
 }
 
-export function createTree({ get, update, open }) {
+export function createTree({ get, update, open, choosing }) {
   const input = el('input', { type: 'search', spellcheck: 'false', autocomplete: 'off', id: 'file-filter' });
   const shortcut = el('kbd', { 'aria-hidden': 'true' });
   const filter = el('div', { class: 'filter' }, icon('search'), input, shortcut);
@@ -90,6 +94,7 @@ export function createTree({ get, update, open }) {
   let windowStart = -1;
   let windowEnd = -1;
   let capped = false;
+  let changes = new Map();
 
   function populate(force = false) {
     const start = Math.max(0, Math.floor(tree.scrollTop / rowHeight) - 6);
@@ -97,7 +102,7 @@ export function createTree({ get, update, open }) {
     if (!force && start === windowStart && end === windowEnd) return;
     windowStart = start;
     windowEnd = end;
-    const { tree: model, file } = get();
+    const { tree: model, file, t } = get();
     const active = positions.get(model.active) ?? 0;
     const indexes = Array.from({ length: Math.max(0, end - start) }, (_, i) => start + i);
     if (rows[active] && !indexes.includes(active)) indexes.push(active);
@@ -105,15 +110,19 @@ export function createTree({ get, update, open }) {
       const { entry, position = i + 1, size = rows.length } = rows[i];
       const expanded = model.expanded.has(entry.key);
       const selected = !entry.children && file.path === entry.key;
+      const change = !entry.children && changes.get(entry.key);
+      const status = change && t.scope.status[change.status];
       const mark = entry.children
         ? el('span', { class: `folder-mark${expanded ? ' expanded' : ''}` }, icon('forward'), icon('folder'))
         : el('span', { class: `file-mark ${extensionGroup(entry.key)}`, 'aria-hidden': 'true' }, icon('file'));
-      const row = el('div', { class: `tree-row${active === i ? ' active' : ''}`, role: 'treeitem', id: `tree-row-${i}`,
+      const row = el('div', { class: `tree-row${active === i ? ' active' : ''}${change?.status === 'deleted' ? ' deleted' : ''}`, role: 'treeitem', id: `tree-row-${i}`,
         'aria-level': entry.level, 'aria-posinset': position, 'aria-setsize': size,
         'aria-expanded': entry.children ? String(expanded) : null, 'aria-selected': entry.children ? null : String(selected),
-        title: entry.key, 'data-index': i },
+        title: change?.from ? `${change.from} → ${entry.key}` : entry.key,
+        'aria-label': status ? `${entry.label}, ${status}` : null, 'data-index': i },
       mark, el('span', { class: 'tree-label' }, entry.label),
-      entry.context && el('span', { class: 'tree-context' }, entry.context));
+      entry.context && el('span', { class: 'tree-context' }, entry.context),
+      change && el('span', { class: `tree-status ${change.status}`, 'aria-hidden': 'true', title: status }, t.scope.letters[change.status]));
       row.style.setProperty('--depth', entry.level - 1);
       row.style.top = `${i * rowHeight}px`;
       return row;
@@ -149,20 +158,28 @@ export function createTree({ get, update, open }) {
     if (indexedWorkspace !== workspace.data) {
       indexedWorkspace = workspace.data;
       index = indexTree(indexedWorkspace?.files ?? []);
+      changes = new Map(indexedWorkspace?.view?.changes?.map((change) => [change.path, change]));
+      if (changes.size && !model.expanded.size) {
+        const expanded = new Set([...index.lookup.values()].flatMap((entry) => entry.parents));
+        update({ tree: { ...model, expanded } });
+      }
       rebuildRows = true;
     }
     if (reveal && !model.query) {
       const current = index.lookup.get(file.path);
       if (current) {
-        update({ tree: { ...model, active: current.key, expanded: new Set([...model.expanded, ...current.parents]) } });
+        const currentModel = get().tree;
+        update({ tree: { ...currentModel, active: current.key, expanded: new Set([...currentModel.expanded, ...current.parents]) } });
         rebuildRows = true;
       }
     }
     if (rebuildRows) rebuild();
     if (reveal) scrollTo(positions.get(get().tree.active));
-    input.placeholder = t.filter;
     shortcut.textContent = t.findShortcut;
-    input.setAttribute('aria-label', t.filterHint);
+    if (!choosing()) {
+      input.placeholder = t.filter;
+      input.setAttribute('aria-label', t.filterHint);
+    }
     tree.setAttribute('aria-label', t.files);
     note.textContent = !rows.length && model.query.trim() ? t.noMatches : capped ? t.moreMatches :
       workspace.data?.truncated ? t.listTruncated : '';
@@ -200,12 +217,13 @@ export function createTree({ get, update, open }) {
   }
 
   input.addEventListener('input', () => {
+    if (choosing()) return;
     update({ tree: { ...get().tree, query: input.value, active: null } });
     tree.scrollTop = 0;
     render({ rebuildRows: true, reveal: !input.value });
   });
   input.addEventListener('keydown', event => {
-    if (event.isComposing || event.keyCode === 229) return;
+    if (choosing() || event.isComposing || event.keyCode === 229) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       if (!rows.length) return;

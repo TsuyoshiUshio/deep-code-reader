@@ -81,6 +81,7 @@ function tokens(line) {
 
 function view(path, lines, { language = 'javascript', label = 'JavaScript', highlight = true, graph = true } = {}) {
   return { kind: 'code', path, language, languageLabel: label, bytes: Buffer.byteLength(lines.join('\n')),
+    marks: [], deleted: false,
     preview: language === 'markdown' ? renderMarkdown(lines.join('\n'), path) : null,
     highlighted: highlight, styles, lines: lines.map(line => highlight ? tokens(line) : [[0, line]]), hasCallGraph: graph };
 }
@@ -154,18 +155,46 @@ const staticFiles = new Map([
   ['', ['../../src/ui/index.html', 'text/html']],
   ['logo.svg', ['../../assets/logo.svg', 'image/svg+xml']],
   ['style.css', ['../../src/ui/style.css', 'text/css']],
-  ...['app', 'i18n', 'dom', 'tree', 'code', 'graph', 'preview'].map(name =>
+  ...['app', 'i18n', 'dom', 'tree', 'code', 'graph', 'preview', 'scope'].map(name =>
     [`${name}.mjs`, [`../../src/ui/${name}.mjs`, 'text/javascript']]),
   ...['questions', 'snippet', 'markdown-links'].map(name => [`shared/${name}.mjs`, [`../../src/shared/${name}.mjs`, 'text/javascript']]),
 ]);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-export async function startMock({ focus = null, prefs: initialPrefs = {}, askDelay = 0, askFailures = 0, extraFiles = 0 } = {}) {
+const all = { kind: 'all' };
+const base = '0'.repeat(40);
+const options = {
+  pr: [
+    { kind: 'pr', number: 12, title: 'Improve session navigation', author: 'octocat', date: '2026-05-06' },
+    { kind: 'pr', number: 7, title: 'Preserve link targets in Markdown', author: 'mona', date: '2026-05-04' },
+    { kind: 'pr', number: 4, title: 'Make history easier to follow', author: 'reader-team', date: '2026-05-03' },
+  ],
+  commit: [
+    { kind: 'commit', sha: 'abcd123'.padEnd(40, '0'), title: 'Document shortcut keys', author: 'mona', date: '2026-05-05' },
+    { kind: 'commit', sha: '7890abc'.padEnd(40, '0'), title: 'Ship reader navigation', author: 'octocat', date: '2026-05-04' },
+  ],
+};
+export const oldPath = 'src/reader/obsolete.mjs';
+const changes = [
+  { path: mainPath, status: 'modified' }, { path: 'README.md', status: 'modified' },
+  { path: calleePath, status: 'added' }, { path: oldPath, status: 'deleted' },
+  { path: 'src/reader/selection.mjs', status: 'renamed', from: 'src/reader/range.mjs' },
+];
+const marks = {
+  [mainPath]: [{ kind: 'modified', start: 5, end: 6 }, { kind: 'added', start: 7, end: 8 },
+    { kind: 'removed', start: 20, end: 20 }, { kind: 'modified', start: 38, end: 39 }],
+  ['README.md']: [{ kind: 'removed', start: 0, end: 0 }, { kind: 'modified', start: 37, end: 38 },
+    { kind: 'added', start: 60, end: 61 }],
+  [calleePath]: [{ kind: 'added', start: 1, end: 9 }],
+};
+
+export async function startMock({ focus = null, prefs: initialPrefs = {}, askDelay = 0, askFailures = 0,
+  extraFiles = 0, scopeFailures = 0, listFailures = 0 } = {}) {
   let prefs = { lang: 'en', sidebarPinned: false, sidebarWidth: 248, askMinimized: false, ...initialPrefs };
   const workspaceFiles = extraFiles ? [...files, ...Array.from({ length: extraFiles }, (_, i) => `vendor/flat/fixture-${i}.mjs`)] : files;
   let workspace = { name: 'lantern-reader', root: 'Q:\\fixture\\lantern-reader', isGit: true,
-    files: workspaceFiles, truncated: false, focus };
-  const requests = { ask: [], selection: [], prefs: [], files: [] };
+    files: workspaceFiles, truncated: false, focus, view: all };
+  const requests = { ask: [], selection: [], prefs: [], files: [], scopes: [] };
   const clients = new Set();
   function publish(event) {
     for (const client of clients) client.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -213,7 +242,19 @@ export async function startMock({ focus = null, prefs: initialPrefs = {}, askDel
         if (resource === 'api/workspace') {
           if (!/^(?:[a-z]:[\\/]|\/)/i.test(body.root)) return error('bad_request', 400);
           workspace = { ...workspace, name: body.root.split(/[\\/]/).filter(Boolean).at(-1), root: body.root,
-            files: /empty$/i.test(body.root) ? [] : workspaceFiles, focus: null };
+            files: /empty$/i.test(body.root) ? [] : workspaceFiles, focus: null, view: all };
+          publish({ type: 'workspace-changed' });
+          return json(workspace);
+        }
+        if (resource === 'api/scope') {
+          requests.scopes.push(body);
+          if (scopeFailures-- > 0) return error('revision_missing', 404);
+          const option = options[body.kind]?.find((row) => row.kind === 'pr' ? row.number === body.number : row.sha === body.sha);
+          const id = body.kind === 'pr' ? body.number : body.sha;
+          const paths = body.kind === 'commit' ? changes.filter((change) => change.path === 'README.md') : changes;
+          const next = body.kind === 'all' ? all : { kind: body.kind, title: option?.title ?? 'Direct revision', base,
+            head: option?.sha ?? String(id).padEnd(40, '0'), changes: paths, ...(body.kind === 'pr' && { number: body.number }) };
+          workspace = { ...workspace, focus: null, view: next, files: next.kind === 'all' ? workspaceFiles : paths.map(({ path }) => path) };
           publish({ type: 'workspace-changed' });
           return json(workspace);
         }
@@ -221,12 +262,18 @@ export async function startMock({ focus = null, prefs: initialPrefs = {}, askDel
       if (req.method === 'GET') {
         if (resource === 'api/workspace') return json(workspace);
         if (resource === 'api/prefs') return json(prefs);
+        if (resource === 'api/scopes') {
+          if (listFailures-- > 0) return error('gh_no_access', 403);
+          return json(options[url.searchParams.get('kind')] ?? []);
+        }
         if (resource === 'api/file') {
           const path = url.searchParams.get('path');
           requests.files.push(path);
+          const current = workspace;
           if (path === slowPath) await delay(450);
-          if (!workspace.files.includes(path)) return error('not_found', 404);
-          return json(fileViews.get(path) ?? view(path, ['// Fixture file', '', 'export function example() {}']));
+          if (!current.files.includes(path)) return error('not_found', 404);
+          const file = fileViews.get(path) ?? view(path, ['// Fixture file', '', 'export function example() {}']);
+          return json(current.view.kind === 'all' ? file : { ...file, marks: marks[path] ?? [], deleted: path === oldPath });
         }
         if (resource === 'api/callgraph') {
           const path = url.searchParams.get('path');

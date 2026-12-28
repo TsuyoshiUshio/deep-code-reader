@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { formatSnippet } from '../../src/shared/snippet.mjs';
-import { callerPath, hostilePath, largePath, mainPath, slowPath, startMock, unicodeLine } from './mock-server.mjs';
+import { callerPath, hostilePath, largePath, mainPath, oldPath, slowPath, startMock, unicodeLine } from './mock-server.mjs';
 
 let browser;
 before(async () => { browser = await chromium.launch({ channel: 'msedge', headless: true }); });
@@ -39,6 +39,78 @@ async function point(locator) {
   const box = await locator.boundingBox();
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
+
+test('PR chooser shows changed files and groups adjacent marks without selecting code', async t => {
+  const { page, server } = await fixture(t, { prefs: { sidebarPinned: true } });
+  await page.keyboard.press('Control+b');
+  await page.getByRole('button', { name: 'PR', exact: true }).click();
+  await page.getByRole('option', { name: /Improve session navigation/ }).waitFor();
+  assert.equal(await page.locator('#file-tree').isVisible(), false);
+  const filter = page.getByRole('searchbox', { name: 'Find a PR…' });
+  await filter.fill('octocat');
+  assert.equal(await page.getByRole('listbox').getByRole('option').count(), 1);
+  await filter.press('ArrowDown');
+  await page.getByRole('listbox').press('Enter');
+  await page.getByRole('button', { name: /#12 Improve session navigation.*5 files/ }).waitFor();
+  assert.deepEqual(server.requests.scopes, [{ kind: 'pr', number: 12 }]);
+  assert.deepEqual((await page.locator('.tree-status').allTextContents()).sort(), ['A', 'D', 'M', 'M', 'R']);
+  assert.equal(await page.getByRole('treeitem', { name: 'obsolete.mjs, Deleted' }).evaluate(node =>
+    getComputedStyle(node.querySelector('.tree-label')).textDecorationLine), 'line-through');
+  await matching(page, '.change-nav span', '1/3');
+  assert.equal(await gutter(page, 5).getAttribute('data-mark'), 'modified');
+  assert.equal(await gutter(page, 7).getAttribute('data-mark'), 'added');
+  assert.equal(await gutter(page, 20).getAttribute('data-removed'), 'after');
+  assert.equal(await gutter(page, 5).getAttribute('aria-pressed'), 'false');
+  await page.getByRole('button', { name: 'Next change (Alt+Down)' }).click();
+  await matching(page, '.change-nav span', '2/3');
+  await page.keyboard.press('Alt+ArrowDown');
+  await matching(page, '.change-nav span', '3/3');
+  assert.ok(await page.locator('#source-code').evaluate((node) => node.scrollTop) > 0);
+  await page.getByRole('button', { name: 'Previous change (Alt+Up)' }).click();
+  await matching(page, '.change-nav span', '2/3');
+  await page.locator(`[title="${oldPath}"]`).click();
+  await page.locator('.deleted-label').filter({ hasText: 'Deleted' }).waitFor();
+  await page.getByRole('button', { name: 'Show files for PR #12' }).click();
+  await page.getByRole('treeitem', { name: 'README.md, Modified' }).click();
+  await page.getByRole('tab', { name: 'Code', selected: true }).waitFor();
+  await gutter(page, 1).waitFor();
+  assert.match(await gutter(page, 1).getAttribute('aria-label'), /removed above/);
+  await page.getByRole('tab', { name: 'Preview' }).click();
+  await page.getByRole('heading', { name: 'Deep Code Reader' }).waitFor();
+  await page.getByRole('button', { name: 'Show files for PR #12' }).click();
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await page.locator('.scope-chip').waitFor({ state: 'hidden' });
+  await page.getByRole('tab', { name: 'Preview', selected: true }).waitFor();
+  assert.equal(await page.locator('[data-mark]').count(), 0);
+});
+
+test('narrow commit chooser retries, opens a typed SHA, and drops a late all-view file', async t => {
+  const { page, server } = await fixture(t, { focus: null, listFailures: 1, scopeFailures: 1,
+    prefs: { lang: 'en', sidebarPinned: true }, context: { viewport: { width: 420, height: 640 }, reducedMotion: 'reduce' } });
+  await page.getByRole('button', { name: 'PR', exact: true }).click();
+  await page.getByText('Cannot read this PR or repository').waitFor();
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await page.getByRole('option', { name: /Improve session navigation/ }).waitFor();
+  await page.getByRole('searchbox').press('Escape');
+  await page.locator('#file-tree').waitFor();
+  await choose(page, slowPath);
+  await page.getByRole('button', { name: 'Commit', exact: true }).click();
+  await page.getByRole('option', { name: /Document shortcut keys/ }).waitFor();
+  const filter = page.getByRole('searchbox', { name: 'Find a commit…' });
+  await filter.fill('facefeed');
+  await page.getByRole('option', { name: 'Open facefeed' }).waitFor();
+  await filter.press('Enter');
+  await page.getByText('Revision not available').waitFor();
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await page.getByRole('button', { name: /facefee Direct revision.*1 file/ }).waitFor();
+  assert.deepEqual(server.requests.scopes, Array.from({ length: 2 }, () => ({ kind: 'commit', sha: 'facefeed' })));
+  await page.getByRole('treeitem', { name: 'README.md, Modified' }).click();
+  await matching(page, '.change-nav span', '1/3');
+  const stats = await page.locator('.change-nav').boundingBox();
+  assert.ok(stats.x >= 0 && stats.x + stats.width <= 420);
+  assert.equal(await page.locator('.breadcrumb strong').textContent(), 'README.md');
+  assert.equal(await page.locator('.history button:disabled').count(), 2);
+});
 
 test('Markdown opens in Preview, keeps source in Code, and uses only visible tabs', async t => {
   const { page, server } = await fixture(t);
