@@ -23,6 +23,12 @@ In **Code**, green rows show additions, blue rows show modifications, and a red 
 
 Click the revision chip in the top bar to reopen the sidebar. Click the revision title to pick another revision. Use the **×** next to the title to return to the working tree. Copilot can open the canvas with `pr` or `commit`, or change the revision with `set_scope`.
 
+## Read and reply to review comments
+
+1. Open a PR or a GitHub commit. In **Code**, click the bubble beside a line number to open its threads. Click the bubble again to close them, or use a thread's header to close just that thread. The bubble beside the file details expands or collapses the file's threads.
+2. Select **Review comments** beside the revision chip to find threads across the revision. Select **Show all** to include resolved threads. Threads without a visible line open in the list.
+3. If the thread allows replies, write a reply and select **Reply** or press **Ctrl+Enter** (**Cmd+Enter** on macOS). Select **Resolve** or **Reopen** where available. If a reply fails, check the thread before sending the preserved draft again.
+
 ## Go to a definition
 
 In **Code**, point at a function, method, class, or type name. If the name gets an underline, click it to open its definition. The arrows at the top left, or **Alt+←** and **Alt+→**, take you back to the line you left and forward again. From a line number, press **→** to reach the names on that line, then **Enter** to follow one.

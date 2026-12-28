@@ -24,6 +24,10 @@ Deep Code Reader is a canvas for the GitHub Copilot App that does one job: readi
 
 Code has syntax highlighting, and changed lines are marked in place. Pick a PR or commit to list its changed files. When you need context, select **All** to read the whole repository at that revision, with the changes still marked. It works with pull requests on GitHub and Azure DevOps.
 
+### Read and reply to review comments
+
+Open or collapse individual threads below the code. Reply to or resolve pull request threads where the host allows it. Open **Review comments** to find discussions that aren't tied to a visible line.
+
 ### Ask about any lines in one click
 
 Select code, then click **Explain**, **Why this way?**, **Change impact**, **Find bugs**, or **Trace an example**. You can also type your own question. Copilot gets the file, the line numbers, and the revision, and answers in your current chat.
