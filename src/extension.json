@@ -13,11 +13,27 @@
           "root": { "type": "string" },
           "path": { "type": "string" },
           "startLine": { "type": "integer", "minimum": 1 },
-          "endLine": { "type": "integer", "minimum": 1 }
+          "endLine": { "type": "integer", "minimum": 1 },
+          "pr": { "type": "integer", "minimum": 1 },
+          "commit": { "type": "string", "pattern": "^[0-9a-fA-F]{4,64}$" }
         },
+        "not": { "required": ["pr", "commit"] },
         "additionalProperties": false
       },
       "actions": [
+        {
+          "name": "set_scope",
+          "description": "Browse a pull request, a commit, or all files when neither is given.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "pr": { "type": "integer", "minimum": 1 },
+              "commit": { "type": "string", "pattern": "^[0-9a-fA-F]{4,64}$" }
+            },
+            "not": { "required": ["pr", "commit"] },
+            "additionalProperties": false
+          }
+        },
         {
           "name": "open_file",
           "description": "Focus a file and optional line range in the open reader.",

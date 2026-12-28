@@ -6,6 +6,8 @@ import { languageFor } from './languages.mjs';
 import { buildPrompt } from './ask.mjs';
 import { ignoredWatchPath, listWorkspace, ReaderError, workspaceRoot } from './workspace.mjs';
 import { diskSource } from './source.mjs';
+import { github } from './github.mjs';
+import { resolveRevision, scopes } from './revision.mjs';
 
 const imageTypes = new Map(Object.entries({
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
@@ -21,11 +23,12 @@ function range(start, end) {
 
 async function selectionAt(reader, selection, includeLongCode = true) {
   const lines = range(selection?.start, selection?.end);
-  const file = await reader.read(await reader.locate(selection.path));
+  const located = await reader.locate(selection.path);
+  const file = await reader.read(located);
   if (file.kind !== 'code') throw new ReaderError('bad_request', 'Select lines in a text file under 2 MB.');
   const source = file.text.split('\n');
   if (lines.end > source.length) throw badRange();
-  return { path: file.path, ...lines, language: languageFor(file.path).id,
+  return { path: file.path, revision: located.revision ?? null, ...lines, language: languageFor(file.path).id,
     code: includeLongCode || lines.end - lines.start < 400 ? source.slice(lines.start - 1, lines.end).join('\n') : '' };
 }
 
@@ -34,28 +37,32 @@ export class App {
   #watcher;
   #timer;
   #closed = false;
+  #request = 0;
   #listeners = new Set();
 
-  constructor(send) { this.send = send; }
+  constructor(send, gitHub = github()) { this.send = send; this.gitHub = gitHub; }
 
   async setWorkspace(input, focusInput) {
+    const request = ++this.#request;
     const root = await workspaceRoot(input);
     const workspace = await listWorkspace(root);
-    const state = { root, workspace: Promise.resolve(workspace), selection: null, view: { kind: 'all' } };
+    const { name, isGit } = workspace;
+    const state = { root, name, isGit, workspace: Promise.resolve(workspace), selection: null, view: { kind: 'all' } };
     const source = diskSource(root, () => this.#listing(state));
     const focus = focusInput ? await this.#locateFocus(source, focusInput) : null;
     if (this.#closed) throw new ReaderError('internal', 'The canvas is closed.');
+    if (request !== this.#request) return this.workspace();
     this.#watcher?.close();
     clearTimeout(this.#timer);
     Object.assign(state, { source, focus, index: new SymbolIndex(source), highlight: createHighlighter() });
     this.#state = state;
     try {
       const watcher = watch(root, { recursive: true, persistent: false }, (_, filename) => {
-        if (ignoredWatchPath(filename)) return;
+        if (ignoredWatchPath(filename) || this.#state.view.kind !== 'all') return;
         clearTimeout(this.#timer);
         this.#timer = setTimeout(() => {
-          if (this.#state !== state || this.#closed) return;
-          state.workspace = null;
+          if (this.#watcher !== watcher || this.#state.view.kind !== 'all' || this.#closed) return;
+          this.#state.workspace = null;
           this.#publish({ type: 'workspace-changed' });
         }, 180);
       });
@@ -65,6 +72,40 @@ export class App {
     this.#publish({ type: 'workspace-changed' });
     if (focus) this.#publish({ type: 'focus', selection: focus });
     return { ...workspace, focus, view: state.view };
+  }
+
+  #requireGit(state) {
+    if (!state.isGit) throw new ReaderError('not_git', 'The workspace is not a Git repository.');
+  }
+
+  async scopes(kind) {
+    const state = this.#state;
+    this.#requireGit(state);
+    return scopes(state.root, kind, this.gitHub);
+  }
+
+  async setScope(scope) {
+    const request = ++this.#request;
+    const current = this.#state;
+    const { root, name, isGit } = current;
+    const state = { root, name, isGit, focus: null, selection: null, view: { kind: 'all' } };
+    let listing;
+    if (scope?.kind === 'all') {
+      listing = await listWorkspace(root);
+      state.isGit = listing.isGit;
+      state.source = diskSource(root, () => this.#listing(state));
+    } else {
+      this.#requireGit(current);
+      Object.assign(state, await resolveRevision(root, scope ?? {}, this.gitHub));
+      state.changes = new Map(state.view.changes.map((change) => [change.path, change]));
+      listing = { root, name, isGit, files: [...state.changes.keys()], truncated: false };
+    }
+    if (this.#closed) throw new ReaderError('internal', 'The canvas is closed.');
+    if (request !== this.#request) return this.workspace();
+    Object.assign(state, { workspace: Promise.resolve(listing), index: new SymbolIndex(state.source), highlight: createHighlighter() });
+    this.#state = state;
+    this.#publish({ type: 'workspace-changed' });
+    return { ...listing, focus: null, view: state.view };
   }
 
   #listing(state) {
@@ -97,8 +138,13 @@ export class App {
   }
 
   async file(path) {
-    const { source, highlight } = this.#state;
-    return highlight(await source.read(await source.locate(path)));
+    const { source, highlight, changes } = this.#state;
+    const located = await source.locate(path);
+    const file = await source.read(located);
+    const result = await highlight(file);
+    if (result.kind !== 'code' || !changes) return result;
+    const lines = file.text ? result.lines.length - Number(file.text.endsWith('\n')) : 0;
+    return { ...result, marks: await source.marks(located, lines), deleted: changes.get(located.path)?.status === 'deleted' };
   }
 
   async asset(path) {
@@ -127,8 +173,8 @@ export class App {
     const { source, selection } = this.#state;
     if (!selection) return null;
     try {
-      const { path, start, end, code, language } = await selectionAt(source, selection);
-      return { path, range: { start, end }, code, language };
+      const { path, start, end, code, language, revision } = await selectionAt(source, selection);
+      return { path, range: { start, end }, code, language, revision };
     } catch (error) {
       if (error instanceof ReaderError) return null;
       throw error;
@@ -136,9 +182,11 @@ export class App {
   }
 
   async ask({ selection, question, lang }) {
-    const { root, source } = this.#state;
-    const { path, start, end, code, language } = await selectionAt(source, selection, false);
-    const message = buildPrompt({ selection: { path, start, end }, question, lang, root, code, language });
+    const state = this.#state;
+    const { root, source, view } = state;
+    const { path, start, end, code, language, revision } = await selectionAt(source, selection, false);
+    if (state !== this.#state) throw new ReaderError('bad_request', 'The view changed before the question was sent.');
+    const message = buildPrompt({ selection: { path, start, end }, question, lang, root, code, language, view, revision });
     try { await this.send(message); } catch { throw new ReaderError('send_failed', 'Copilot did not accept the question.'); }
   }
 

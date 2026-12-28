@@ -8,7 +8,8 @@ import { createPrefs } from './prefs.mjs';
 import { locateFile, ReaderError } from './workspace.mjs';
 
 const bodyLimit = 64 * 1024;
-const statuses = { bad_request: 400, outside_workspace: 403, not_found: 404, send_failed: 502, internal: 500 };
+const statuses = { bad_request: 400, outside_workspace: 403, not_found: 404, send_failed: 502, internal: 500,
+  not_git: 400, gh_missing: 503, gh_auth: 401, gh_no_access: 403, revision_missing: 404 };
 const bad = (message) => new ReaderError('bad_request', message);
 const missing = () => new ReaderError('not_found', 'The endpoint or asset was not found.');
 const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'";
@@ -56,9 +57,15 @@ async function serveStatic(route, res) {
   res.end(data);
 }
 
-export async function startServer({ root, focus, send, port = 0 }) {
-  const app = new App(send);
-  await app.setWorkspace(root, focus);
+export async function startServer({ root, scope, focus, send, port = 0, gitHub }) {
+  const app = new App(send, gitHub);
+  try {
+    await app.setWorkspace(root, scope ? undefined : focus);
+    if (scope) {
+      await app.setScope(scope);
+      if (focus) await app.focus(focus);
+    }
+  } catch (error) { app.close(); throw error; }
   const prefs = createPrefs();
   const prefix = `/${randomBytes(24).toString('base64url')}/`;
   const streams = new Set();
@@ -66,10 +73,12 @@ export async function startServer({ root, focus, send, port = 0 }) {
     workspace: () => app.workspace(),
     file: (params) => app.file(params.get('path')),
     callgraph: (params) => app.graph(params.get('path')),
+    scopes: (params) => app.scopes(params.get('kind')),
     prefs: () => prefs.get(),
   };
   const posts = {
     workspace: ({ root }) => app.setWorkspace(root),
+    scope: (scope) => app.setScope(scope),
     selection: async ({ selection }) => { await app.setSelection(selection); return { ok: true }; },
     ask: async (body) => { await app.ask(body); return { ok: true }; },
     prefs: (body) => prefs.update(body),
