@@ -11,7 +11,7 @@ const browser = await chromium.launch({ channel: 'msedge', headless: true });
 try {
   for (const width of scopeOutput ? [420, 1100] : [420, 640, 1280]) {
     for (const [mode, lang] of [['light', 'en'], ['dark', 'ja']]) {
-      const server = await startMock({ prefs: { lang } });
+      const server = await startMock({ prefs: { lang, askMinimized: Boolean(scopeOutput) } });
       const page = await browser.newPage({ viewport: { width, height: 640 }, colorScheme: mode, reducedMotion: 'reduce' });
       const capture = name => page.screenshot({ path: fileURLToPath(new URL(`${width}-${mode}-${lang}-${name}.png`, output)) });
       try {
@@ -27,11 +27,19 @@ try {
           await option.click();
           await page.locator('.tree-status.deleted').waitFor();
           await capture('changed-tree');
-          await page.locator('.tree-row[title="src/reader/session.mjs"]').click();
-          await page.locator('[data-gutter="5"][data-mark="modified"]').waitFor();
+          await page.locator('.scope-control button').first().click();
+          await page.locator('.tree-row[title="src/state"]').click();
+          await page.locator('.tree-change-dot').waitFor();
+          await capture('all-files-in-pr');
+          await page.locator(`.tree-row[title="${mainPath}"]`).click();
+          await page.locator('[data-line="5"][data-mark="modified"]').waitFor();
           await page.locator('.change-nav').waitFor();
           await page.mouse.move(width - 12, 48);
           await capture('marked-code');
+          await page.locator('[data-gutter="5"]').click();
+          await page.locator('[data-line="5"].selected').waitFor();
+          await page.mouse.move(width - 12, 48);
+          await capture('selected-line-on-tint');
           continue;
         }
         await capture('empty');

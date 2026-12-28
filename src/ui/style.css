@@ -10,6 +10,8 @@
   --blue: light-dark(#2558aa, #9ab9fb);
   --blue-wash: light-dark(#edf3ff, #222e47);
   --added: light-dark(#1d743e, #72cc94);
+  --added-wash: light-dark(#edf7f0, #1a2924);
+  --modified-wash: light-dark(#eef3fc, #202c40);
   --removed: light-dark(#a93843, #f38d92);
   --lantern: light-dark(#a36006, #ffb84d);
   --lantern-wash: light-dark(#fff4d9, #352918);
@@ -112,7 +114,8 @@ svg { flex: none; vertical-align: middle; }
 }
 .scope-revision:hover { background: var(--hover); }
 .scope-summary .scope-clear { flex: none; width: 24px; height: 24px; }
-.scope-summary svg { width: 11px; height: 11px; color: var(--muted); }
+.scope-revision svg { width: 11px; height: 11px; color: var(--muted); }
+.scope-clear svg { width: 13px; height: 13px; }
 .scope-title, .scope-option-title, .scope-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scope-title { flex: 1; font-weight: 650; }
 .scope-count, .scope-author { color: var(--muted); white-space: nowrap; }
@@ -272,26 +275,42 @@ kbd {
   font: 12.5px/24px var(--mono); tab-size: 4; padding-bottom: 32px;
 }
 .code-chunk { content-visibility: auto; contain-intrinsic-block-size: var(--chunk-height); }
-.code-row { display: flex; height: 24px; min-width: 0; }
-.code-row.selected { background: var(--lantern-wash); }
+.code-row { display: flex; height: 24px; min-width: 0; background: var(--line-fill, transparent); }
+.code-row[data-mark] { --mark-color: var(--blue); --line-fill: var(--modified-wash); }
+.code-row[data-mark="added"] { --mark-color: var(--added); --line-fill: var(--added-wash); }
+.code-row.selected { --line-fill: var(--lantern-wash); }
 .gutter {
   flex: 0 0 var(--gutter); width: var(--gutter); height: 24px; position: sticky; left: 0; z-index: 1;
-  padding: 0 11px 0 0; color: var(--muted); background: var(--well);
+  padding: 0 11px 0 0; color: var(--muted); background: var(--line-fill, var(--well));
   border-right: 1px solid var(--rule); border-left: 2px solid transparent; text-align: right; user-select: none;
   touch-action: none; font-variant-numeric: tabular-nums;
 }
-.gutter:hover { color: var(--ink); background: var(--hover); }
+.gutter:hover { color: var(--ink); background: var(--line-fill, var(--hover)); }
 .gutter:focus-visible { outline-offset: -2px; }
-.selected > .gutter { background: var(--lantern-wash); border-left-color: var(--lantern); color: var(--lantern-ink); }
-.gutter[data-mark]::before, .gutter[data-removed]::after { content: ""; position: absolute; left: -2px; }
-.gutter[data-mark]::before { inset-block: 0; width: 3px; background: var(--blue); }
-.gutter[data-mark="added"]::before { background: var(--added); }
-.gutter[data-removed]::after {
-  bottom: 0; width: 8px; height: 7px; background: var(--removed); clip-path: polygon(0 0, 100% 100%, 0 100%);
+.selected > .gutter { border-left-color: var(--lantern); color: var(--lantern-ink); }
+[data-mark] > .gutter::before {
+  content: ""; position: absolute; inset-block: 0; left: -2px; width: 3px; background: var(--mark-color);
 }
-.gutter[data-removed="before"]::after { top: 0; transform: scaleY(-1); }
-.selected > .gutter[data-mark]::before, .selected > .gutter[data-removed]::after { left: 0; }
+.selected > .gutter::before { left: 0; }
+[data-removed~="before"] { --removed-before: var(--removed); }
+[data-removed~="after"] { --removed-after: var(--removed); }
+[data-removed] > :is(.gutter, .source-line) {
+  box-shadow: inset 0 1px var(--removed-before, transparent), inset 0 -1px var(--removed-after, transparent);
+}
 .source-line { display: block; flex: 1; padding-left: 12px; white-space: pre; cursor: text; }
+@media (forced-colors: active) {
+  .code-row {
+    forced-color-adjust: none;
+    --ink: CanvasText; --muted: CanvasText; --rule: GrayText; --focus: Highlight;
+    --well: Canvas; --hover: Canvas; --blue: LinkText; --added: CanvasText; --removed: CanvasText;
+    --added-wash: color-mix(in srgb, CanvasText 19%, Canvas);
+    --modified-wash: color-mix(in srgb, LinkText 14%, Canvas);
+    --lantern-wash: color-mix(in srgb, Highlight 35%, Canvas);
+    --lantern: Highlight; --lantern-ink: CanvasText;
+    color: CanvasText;
+  }
+  .source-line span { color: inherit; }
+}
 .clipboard-buffer { position: fixed; top: 0; left: -9999px; }
 .selection-toolbar {
   position: absolute; z-index: 2; left: calc(var(--gutter) + 8px); top: 8px; width: min(460px, calc(100% - var(--gutter) - 16px));

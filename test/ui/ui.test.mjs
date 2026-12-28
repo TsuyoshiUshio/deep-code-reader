@@ -25,6 +25,7 @@ async function fixture(t, options = {}) {
 }
 
 const gutter = (page, n) => page.locator(`[data-gutter="${n}"]`);
+const row = (page, n) => page.locator(`[data-line="${n}"]`);
 const reference = page => page.locator('.selection-ref');
 const textRow = (page, n) => page.locator(`[data-line="${n}"] .source-line`);
 async function matching(page, selector, expected) {
@@ -57,9 +58,9 @@ test('PR keeps the revision when the file listing changes and closes back to the
   assert.equal(await page.getByRole('treeitem', { name: 'obsolete.mjs, Deleted' }).evaluate(node =>
     getComputedStyle(node.querySelector('.tree-label')).textDecorationLine), 'line-through');
   await matching(page, '.change-nav span', '1/3');
-  assert.equal(await gutter(page, 5).getAttribute('data-mark'), 'modified');
-  assert.equal(await gutter(page, 7).getAttribute('data-mark'), 'added');
-  assert.equal(await gutter(page, 20).getAttribute('data-removed'), 'after');
+  assert.equal(await row(page, 5).getAttribute('data-mark'), 'modified');
+  assert.equal(await row(page, 7).getAttribute('data-mark'), 'added');
+  assert.equal(await row(page, 20).getAttribute('data-removed'), 'after');
   assert.equal(await gutter(page, 5).getAttribute('aria-pressed'), 'false');
   await page.getByRole('button', { name: 'Next change (Alt+Down)' }).click();
   await matching(page, '.change-nav span', '2/3');
@@ -91,7 +92,7 @@ test('PR keeps the revision when the file listing changes and closes back to the
   assert.deepEqual(server.requests.scopes, [{ kind: 'pr', number: 12 }]);
   assert.deepEqual(server.requests.files, filesRead);
   assert.equal(await gutter(page, 5).getAttribute('aria-pressed'), 'true');
-  assert.equal(await gutter(page, 5).getAttribute('data-mark'), 'modified');
+  assert.equal(await row(page, 5).getAttribute('data-mark'), 'modified');
   assert.equal(await scroll.evaluate(node => node.scrollTop), top);
   await choose(page, 'docs/reading.md');
   await page.getByRole('tab', { name: 'Preview', selected: true }).waitFor();
@@ -100,7 +101,7 @@ test('PR keeps the revision when the file listing changes and closes back to the
   assert.equal(await page.locator('.change-nav').isVisible(), false);
   await page.getByRole('treeitem', { name: 'session.mjs, Modified' }).click();
   await matching(page, '.change-nav span', '1/3');
-  assert.equal(await gutter(page, 5).getAttribute('data-mark'), 'modified');
+  assert.equal(await row(page, 5).getAttribute('data-mark'), 'modified');
   await changed.click();
   await page.locator(`[title="${oldPath}"]`).click();
   await page.locator('.deleted-label').filter({ hasText: 'Deleted' }).waitFor();
@@ -120,6 +121,7 @@ test('PR keeps the revision when the file listing changes and closes back to the
   assert.equal(await page.getByRole('button', { name: 'All', exact: true }).evaluate(node => node === document.activeElement), true);
   await page.getByRole('tab', { name: 'Preview', selected: true }).waitFor();
   assert.equal(await page.locator('[data-mark]').count(), 0);
+  assert.equal(await row(page, 37).evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
   assert.equal(await page.locator('.tree-status, .tree-change-dot, .scope-summary:not([hidden])').count(), 0);
   await page.getByRole('tab', { name: 'Code' }).click();
   await gutter(page, 1).click();
@@ -130,6 +132,29 @@ test('PR keeps the revision when the file listing changes and closes back to the
     page.locator('#free-question').press('Enter'),
   ]);
   assert.equal(server.requests.ask.at(-1).selection.path, 'README.md');
+});
+
+test('change tint spans the gutter and yields to selection in light, dark and forced colors', async t => {
+  const { page } = await fixture(t, { prefs: { sidebarPinned: true, askMinimized: true } });
+  await page.getByRole('button', { name: 'PR', exact: true }).click();
+  await page.getByRole('option', { name: /Improve session navigation/ }).click();
+  await row(page, 5).and(page.locator('[data-mark="modified"]')).waitFor();
+  await gutter(page, 6).click();
+  for (const media of [{ colorScheme: 'light' }, { colorScheme: 'dark' }, { forcedColors: 'active' }]) {
+    await page.emulateMedia(media);
+    const fills = await page.locator('[data-line="4"], [data-line="5"], [data-line="6"], [data-line="7"]').evaluateAll(rows =>
+      rows.map(node => [getComputedStyle(node).backgroundColor, getComputedStyle(node.querySelector('.gutter')).backgroundColor,
+        getComputedStyle(node.querySelector('.gutter'), '::before').width, node.getBoundingClientRect().height]));
+    assert.equal(new Set(fills.map(([fill]) => fill)).size, 4);
+    for (const [fill, gutterFill, bar, height] of fills.slice(1)) {
+      assert.equal(fill, gutterFill);
+      assert.equal(bar, '3px');
+      assert.equal(height, 24);
+    }
+    const removal = await row(page, 20).locator('.source-line').evaluate(node => getComputedStyle(node).boxShadow);
+    assert.match(removal, /0px -1px 0px 0px inset/);
+    assert.equal(await row(page, 19).locator('.source-line').evaluate(node => getComputedStyle(node).boxShadow), 'none');
+  }
 });
 
 test('narrow commit chooser retries, opens a typed SHA, and drops a late all-view file', async t => {
