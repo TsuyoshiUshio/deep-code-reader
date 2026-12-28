@@ -1,6 +1,7 @@
 import { git } from './git.mjs';
 import { pullRange } from './pull-range.mjs';
 import { ReaderError } from './workspace.mjs';
+import { commentFailed, commentRange } from './comments.mjs';
 
 const invalidName = /[\\/\p{Cc}\p{Cs}]/u;
 const validName = (name) => name && name !== '.' && name !== '..' && !invalidName.test(name);
@@ -51,7 +52,7 @@ function credentialFill(root, url) {
 export function azdo({ credential = credentialFill, fetch = globalThis.fetch, remote = (url) => url } = {}) {
   const gitUrl = ({ base, project, repo }) => `${base}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repo)}`;
 
-  async function query(root, repo, suffix, params) {
+  async function query(root, repo, suffix, params, { method = 'GET', body, assertCurrent } = {}) {
     let value;
     try { value = await credential(root, gitUrl(repo)); } catch { throw auth(); }
     const password = /^password=(.+)$/m.exec(value)?.[1];
@@ -60,15 +61,20 @@ export function azdo({ credential = credentialFill, fetch = globalThis.fetch, re
     const authorization = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
     const { base, project, repo: name } = repo;
     const url = `${base}/${encodeURIComponent(project)}/_apis/git/repositories/${encodeURIComponent(name)}/pullrequests${suffix}`;
+    const failure = method === 'GET' ? noAccess : commentFailed;
+    const headers = { Authorization: authorization };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    assertCurrent?.();
     let response;
     try {
       response = await fetch(`${url}?${new URLSearchParams({ 'api-version': '7.1', ...params })}`, {
-        headers: { Authorization: authorization }, redirect: 'manual', signal: AbortSignal.timeout(20_000),
+        method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+        redirect: 'manual', signal: AbortSignal.timeout(20_000),
       });
-    } catch { throw noAccess(); }
+    } catch { throw failure(); }
     if (response.status === 401 || response.status === 203 || (response.status >= 300 && response.status < 400)) throw auth();
-    if (!response.ok) throw noAccess();
-    try { return await response.json(); } catch { throw noAccess(); }
+    if (!response.ok) throw failure();
+    try { return await response.json(); } catch { throw failure(); }
   }
 
   return {
@@ -90,6 +96,55 @@ export function azdo({ credential = credentialFill, fetch = globalThis.fetch, re
         git(root, ['-c', 'core.askPass=', '-c', 'http.followRedirects=false', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false',
           'fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--refmap=', '--',
           remote(gitUrl(repo)), ...[head, target].filter(Boolean)], { timeout: 60_000, env: nonInteractive }));
+    },
+    async comments(root, view, repo) {
+      if (view.kind !== 'pr') return { moved: false, threads: [] };
+      const suffix = `/${view.number}`;
+      const iterations = await query(root, repo, `${suffix}/iterations`);
+      if (!Array.isArray(iterations?.value)) throw noAccess();
+      const iteration = iterations.value.filter(row => row.sourceRefCommit?.commitId === view.head)
+        .sort((a, b) => b.id - a.id)[0];
+      // Azure DevOps only tracks thread positions when both iteration parameters are sent.
+      const rows = await query(root, repo, `${suffix}/threads`, iteration && { $iteration: iteration.id, $baseIteration: 0 });
+      if (!Array.isArray(rows?.value)) throw noAccess();
+      const threads = rows.value.flatMap(row => {
+        if (row.isDeleted) return [];
+        const items = (row.comments ?? []).filter(item => !item.isDeleted && item.commentType !== 'system' && item.commentType !== 3);
+        if (!items.length) return [];
+        const names = new Map([...Object.values(row.identities ?? {}), ...items.map(item => item.author)]
+          .filter(person => person?.id && person.displayName).map(person => [person.id.toLowerCase(), person.displayName]));
+        const context = row.threadContext;
+        const file = context?.filePath?.replace(/^\//, '') || null;
+        const side = !context?.rightFileStart && context?.leftFileStart ? 'base' : 'head';
+        const start = (side === 'base' ? context?.leftFileStart : context?.rightFileStart)?.line;
+        const end = (side === 'base' ? context?.leftFileEnd : context?.rightFileEnd)?.line;
+        const status = typeof row.status === 'number' ? [null, 'active', 'fixed', 'wontfix', 'closed', 'bydesign', 'pending'][row.status]
+          : row.status?.toLowerCase();
+        return [{
+          id: String(row.id), target: { provider: 'azdo', repo, id: row.id, parent: items[0].id },
+          url: `${gitUrl(repo)}/pullrequest/${view.number}?discussionId=${encodeURIComponent(row.id)}`,
+          file, side, range: commentRange(start, end ?? start),
+          outdated: Boolean(row.pullRequestThreadContext?.trackingCriteria && file && !start),
+          resolved: status ? ['fixed', 'closed', 'wontfix', 'bydesign'].includes(status) : null,
+          canReply: true, canResolve: Boolean(status),
+          comments: items.map(item => ({ author: item.author?.displayName ?? '', date: item.publishedDate ?? '',
+            body: (item.content ?? '').replace(/@(?:<([0-9a-f-]{36})>|([0-9a-f-]{36}))/gi,
+              (match, bracketed, plain) => names.has((bracketed ?? plain).toLowerCase())
+                ? `@${names.get((bracketed ?? plain).toLowerCase())}` : match) })),
+        }];
+      });
+      return { moved: !iteration, threads };
+    },
+    async reply(root, view, { target }, text, assertCurrent) {
+      const data = await query(root, target.repo, `/${view.number}/threads/${target.id}/comments`, undefined,
+        { method: 'POST', body: { content: text, parentCommentId: target.parent, commentType: 1 }, assertCurrent });
+      if (!data?.id) throw commentFailed();
+    },
+    async resolveThread(root, view, { target }, resolved, assertCurrent) {
+      const status = resolved ? 'fixed' : 'active';
+      const data = await query(root, target.repo, `/${view.number}/threads/${target.id}`, undefined,
+        { method: 'PATCH', body: { status }, assertCurrent });
+      if (data?.status !== status && data?.status !== (resolved ? 2 : 1)) throw commentFailed();
     },
   };
 }

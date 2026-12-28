@@ -1,5 +1,17 @@
 export const strings = {
   en: {
+    comments: {
+      title: 'Review comments', reload: 'Reload', all: 'Show all', unresolved: 'Unresolved only',
+      general: 'Conversation', unknown: 'Unknown author', line: n => `Line ${n}`,
+      resolved: 'Resolved', outdated: 'Outdated', base: 'Base version',
+      total: n => `Review comments · ${n} open`, file: (open, total) => `File threads · ${open} of ${total} expanded`,
+      marker: (n, line) => `${n} ${n === 1 ? 'thread' : 'threads'} on line ${line}`,
+      collapse: author => `Collapse thread by ${author}`,
+      github: 'Open on GitHub', azdo: 'Open on Azure DevOps', replyPlaceholder: 'Write a reply…',
+      reply: 'Reply', resolve: 'Resolve', reopen: 'Reopen',
+      loadFailed: 'Could not load review comments', moved: 'This PR has new commits. Open it again to see comments beside their lines.',
+      empty: 'No matching threads',
+    },
     scope: {
       label: 'File scope', all: 'All', pr: 'PR', commit: 'Commit',
       filter: { pr: 'Find a PR…', commit: 'Find a commit…' },
@@ -18,6 +30,7 @@ export const strings = {
         gh_no_access: 'GitHub CLI could not read this. Check the account in gh auth status and your connection', revision_missing: 'Revision not available',
         azdo_auth: 'Sign in to Azure DevOps by running git fetch in a terminal',
         azdo_no_access: 'Azure DevOps could not be read. Check your access to the repository and your connection',
+        comment_failed: 'The host did not confirm the update. Check the thread before trying again.',
         bad_request: 'Invalid PR number or SHA', internal: 'Could not load revisions',
       },
     },
@@ -55,6 +68,18 @@ export const strings = {
     noFunctions: 'No functions found', noFunctionsBody: 'This file has no functions or top-level calls to show.',
   },
   ja: {
+    comments: {
+      title: 'レビューコメント', reload: '再読み込み', all: 'すべて表示', unresolved: '未解決のみ',
+      general: '全体へのコメント', unknown: '投稿者不明', line: n => `${n} 行目`,
+      resolved: '解決済み', outdated: '古い差分', base: '変更前',
+      total: n => `レビューコメント（${n} 件）`, file: (open, total) => `ファイル内のスレッド（${total} 件中 ${open} 件を表示）`,
+      marker: (n, line) => `${line} 行目のスレッド ${n} 件`,
+      collapse: author => `${author} のスレッドを閉じる`,
+      github: 'GitHub で開く', azdo: 'Azure DevOps で開く', replyPlaceholder: '返信を書く…',
+      reply: '返信', resolve: '解決する', reopen: '未解決に戻す',
+      loadFailed: 'レビューコメントを読み込めませんでした', moved: 'PR に新しいコミットがあります。PR を開き直すと、コメントが該当行に表示されます。',
+      empty: '該当するスレッドはありません',
+    },
     scope: {
       label: '表示範囲', all: 'すべて', pr: 'PR', commit: 'コミット',
       filter: { pr: 'PR を検索…', commit: 'コミットを検索…' },
@@ -73,6 +98,7 @@ export const strings = {
         gh_no_access: 'GitHub CLI で読めませんでした。gh auth status のアカウントと接続を確認してください', revision_missing: 'リビジョンを取得できません',
         azdo_auth: 'Azure DevOps にサインインしてください。ターミナルで git fetch を実行するとサインインできます',
         azdo_no_access: 'Azure DevOps を読めませんでした。リポジトリへのアクセス権と接続を確認してください',
+        comment_failed: '更新を確認できませんでした。再試行する前にスレッドを確認してください。',
         bad_request: 'PR 番号または SHA が無効です', internal: 'リビジョンの読み込みに失敗しました',
       },
     },

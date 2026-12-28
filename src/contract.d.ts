@@ -6,7 +6,7 @@
  */
 export type Lang = "ja" | "en";
 export type ErrorCode = "not_found" | "outside_workspace" | "bad_request" | "send_failed" | "internal"
-  | "not_git" | "gh_missing" | "gh_auth" | "gh_no_access" | "azdo_auth" | "azdo_no_access" | "revision_missing";
+  | "not_git" | "gh_missing" | "gh_auth" | "gh_no_access" | "azdo_auth" | "azdo_no_access" | "revision_missing" | "comment_failed";
 
 export interface LineRange { start: number; end: number }
 export interface Selection extends LineRange { path: string }
@@ -31,6 +31,28 @@ export type ScopeOption =
 
 /** A removed mark sits after start (0 = before line 1), with end === start. */
 export interface Mark extends LineRange { kind: "added" | "modified" | "removed" }
+
+/** GET api/comments. Empty for { kind: "all" }. */
+export interface CommentList {
+  threads: CommentThread[];
+  /** Head lines cannot be placed in the open revision. */
+  moved: boolean;
+}
+export interface CommentThread {
+  id: string;
+  url: string | null;
+  path: string | null;
+  file: string | null;
+  range: LineRange | null;
+  side: "head" | "base";
+  resolved: boolean | null;
+  outdated: boolean;
+  canReply: boolean;
+  canResolve: boolean;
+  comments: { author: string; date: string; html: string }[];
+}
+/** POST api/comments/reply { id, text } -> { ok: true }
+ * POST api/comments/resolve { id, resolved } -> { ok: true } */
 
 /** GET api/workspace, and the response of POST api/workspace { root: string } (absolute path). */
 export interface Workspace {

@@ -1,6 +1,7 @@
 import { QUESTIONS } from './shared/questions.mjs';
 import { formatReference, formatSnippet } from './shared/snippet.mjs';
 import { createCode, readSource, writeClipboard } from './code.mjs';
+import { createComments } from './comments.mjs';
 import { basename, button, el, emptyView, icon, setLabel } from './dom.mjs';
 import { createGraph } from './graph.mjs';
 import { languageNames, strings } from './i18n.mjs';
@@ -146,13 +147,17 @@ const selectionToolbar = el('section', { class: 'selection-toolbar', id: 'select
   el('div', { class: 'presets' }, ...presetButtons),
   el('div', { class: 'free-row' }, free, send), actionStatus);
 const code = createCode({ get, toolbar: selectionToolbar, restoreAsk, select: setSelection, follow: followLink });
+const comments = createComments({ get, api, code, openFile,
+  canWrite: () => !scopeWriting && state.workspace.picker !== 'saving' });
+scope.chip.after(comments.top);
+toolbarMeta.prepend(comments.fileToggle);
 const preview = createPreview(openFile);
 const codePanel = el('div', { class: 'tabpanel', role: 'tabpanel', id: 'panel-code', 'aria-labelledby': 'tab-code' });
 const graphPanel = el('div', { class: 'tabpanel', role: 'tabpanel', id: 'panel-graph', 'aria-labelledby': 'tab-graph', hidden: true });
 const reader = el('main', { class: 'reader' }, fileBar, tabbar, preview.panel, codePanel, graphPanel);
 const prefsNote = el('div', { class: 'prefs-note', role: 'status', hidden: true });
 const layout = el('div', { class: 'layout' }, navigatorPane, backdrop, reader);
-app.append(topbar, picker, layout, prefsNote);
+app.append(topbar, picker, comments.picker, layout, prefsNote);
 
 function renderLabels() {
   const { lang, t } = get();
@@ -314,9 +319,11 @@ function renderCode() {
       renderedFile = view;
     }
     if (codePanel.firstChild !== code.root) codePanel.replaceChildren(code.root);
+    comments.render();
     code.schedule();
     return;
   }
+  comments.render();
   if (file.phase === 'loading') codePanel.replaceChildren(emptyView(t.loading, '', { glyph: 'code' }));
   else if (file.phase === 'error') codePanel.replaceChildren(emptyView(t.loadFailed, '', { actions: [
     button(t.retry, null, () => openFile(file.path, file.jump, { record: false, fragment: file.fragment, at: file.at }), { className: 'primary' }),
@@ -401,6 +408,7 @@ function setTab(tab) {
   window.getSelection()?.removeAllRanges();
   update({ tab });
   renderTabs();
+  comments.render();
   renderSelection();
   if (tab === 'graph') {
     if (state.graph.phase === 'empty' && state.file.data?.hasCallGraph) loadGraph();
@@ -582,6 +590,7 @@ function acceptWorkspace(data) {
     setSelection(null);
     if (!scopeWriting) scope.close();
   }
+  comments.accept(data);
   renderAll();
   if (focus) openFocus(focus);
   else if (carry) openFile(carry, null, { record: false });
@@ -762,6 +771,11 @@ document.addEventListener('keydown', event => {
   if (event.isComposing || event.keyCode === 229) return;
   const key = event.key.toLowerCase();
   if (key === 'escape') {
+    if (event.target.closest?.('.comment-card textarea')) return;
+    if (comments.close()) {
+      event.preventDefault();
+      return;
+    }
     if (!picker.hidden && state.workspace.picker !== 'saving') toggleWorkspace(false);
     else if (state.overlay !== 'closed') toggleSidebar(false, true);
     else if (state.selection && state.tab === 'code') clearSelection();

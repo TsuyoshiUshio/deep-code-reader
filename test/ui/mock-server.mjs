@@ -169,7 +169,7 @@ const staticFiles = new Map([
   ['', ['../../src/ui/index.html', 'text/html']],
   ['logo.svg', ['../../assets/logo.svg', 'image/svg+xml']],
   ['style.css', ['../../src/ui/style.css', 'text/css']],
-  ...['app', 'i18n', 'dom', 'tree', 'code', 'graph', 'preview', 'scope'].map(name =>
+  ...['app', 'i18n', 'dom', 'tree', 'code', 'graph', 'preview', 'scope', 'comments'].map(name =>
     [`${name}.mjs`, [`../../src/ui/${name}.mjs`, 'text/javascript']]),
   ...['questions', 'snippet', 'markdown-links'].map(name => [`shared/${name}.mjs`, [`../../src/shared/${name}.mjs`, 'text/javascript']]),
 ]);
@@ -202,13 +202,41 @@ const marks = {
   [calleePath]: [{ kind: 'added', start: 1, end: 9 }],
 };
 
+function reviewFixture() {
+  const message = (author, text, file = mainPath) => ({
+    author, date: '2026-05-06', html: renderMarkdown(text, file, { headings: false }),
+  });
+  const make = (id, line, comments, options) => ({
+    id, path: mainPath, file: mainPath, range: line === null ? null : { start: line, end: line },
+    side: 'head', outdated: false, resolved: false, canReply: true, canResolve: true,
+    url: `https://github.com/example/reader/pull/12#${id}`, comments, ...options,
+  });
+  return [
+    make('general', null, [message('mona', 'The navigation update is ready for review.')],
+      { file: null, path: null, resolved: null, canReply: false, canResolve: false }),
+    make('open', 5, [message('octocat', 'Could we name the **session history** here?'),
+      message('mona', 'Good idea. I’ll use the same name in the [history module](../state/history.mjs#L3).')]),
+    make('second', 5, [message('reviewer', 'Move the lookup after initialization.')]),
+    make('resolved', 8, [message('mona', 'This naming issue is already fixed.')], { resolved: true }),
+    make('hostile', 12, [message('reviewer', 'Review text <img src=x onerror=alert(1)> <script>bad()</script>')]),
+    make('long', 18, [message('octocat', `A longer example:\n\n\`\`\`js\n${'session.goBack(); '.repeat(24)}\n\`\`\`\n\n${'unbroken'.repeat(60)}`)]),
+    make('outdated', null, [message('octocat', 'This was on an earlier revision.')], { outdated: true }),
+    make('base', 1, [message('mona', 'This file was removed.', oldPath)], { path: oldPath, file: oldPath, side: 'base' }),
+    make('external', null, [message('reviewer', 'Continue this discussion on the host.')], { canReply: false, canResolve: false }),
+  ].sort((a, b) => (a.file ?? '').localeCompare(b.file ?? '') || (a.range?.end ?? 0) - (b.range?.end ?? 0));
+}
+
 export async function startMock({ focus = null, prefs: initialPrefs = {}, askDelay = 0, askFailures = 0,
-  extraFiles = 0, scopeFailures = 0, listFailures = 0, clearFailures = 0 } = {}) {
+  extraFiles = 0, scopeFailures = 0, listFailures = 0, clearFailures = 0, review = false, commentFailures = 0,
+  replyFailures = 0, revision = false } = {}) {
   let prefs = { lang: 'en', sidebarPinned: false, sidebarWidth: 248, askMinimized: false, ...initialPrefs };
   const workspaceFiles = extraFiles ? [...files, ...Array.from({ length: extraFiles }, (_, i) => `vendor/flat/fixture-${i}.mjs`)] : files;
   let workspace = { name: 'lantern-reader', root: 'Q:\\fixture\\lantern-reader', isGit: true,
     files: workspaceFiles, truncated: false, focus, view: all };
-  const requests = { ask: [], selection: [], prefs: [], files: [], scopes: [] };
+  if (revision) workspace = { ...workspace, view: { kind: 'pr', number: 12, title: options.pr[0].title,
+    changes, base, head: '12'.padEnd(40, '0') }, files: [...new Set([...workspaceFiles, ...changes.map(change => change.path)])] };
+  const threads = review ? reviewFixture() : [];
+  const requests = { ask: [], selection: [], prefs: [], files: [], scopes: [], comments: [], replies: [], resolves: [] };
   const clients = new Set();
   function publish(event) {
     for (const client of clients) client.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -248,6 +276,16 @@ export async function startMock({ focus = null, prefs: initialPrefs = {}, askDel
           requests.selection.push(body);
           return json({ ok: true });
         }
+        if (resource === 'api/comments/reply' || resource === 'api/comments/resolve') {
+          const reply = resource.endsWith('/reply');
+          requests[reply ? 'replies' : 'resolves'].push(body);
+          const thread = threads.find(thread => thread.id === body.id);
+          if (!thread) return error('not_found', 404);
+          if (reply && replyFailures-- > 0) return error('comment_failed', 502);
+          if (reply) thread.comments.push({ author: 'you', date: '2026-05-07', html: renderMarkdown(body.text, thread.path ?? '') });
+          else thread.resolved = body.resolved;
+          return json({ ok: true });
+        }
         if (resource === 'api/prefs') {
           requests.prefs.push(body);
           prefs = { ...prefs, ...body };
@@ -277,6 +315,11 @@ export async function startMock({ focus = null, prefs: initialPrefs = {}, askDel
       if (req.method === 'GET') {
         if (resource === 'api/workspace') return json(workspace);
         if (resource === 'api/prefs') return json(prefs);
+        if (resource === 'api/comments') {
+          requests.comments.push(workspace.view.kind);
+          if (commentFailures-- > 0) return error('gh_no_access', 403);
+          return json({ moved: false, threads: workspace.view.kind === 'all' ? [] : threads });
+        }
         if (resource === 'api/scopes') {
           if (listFailures-- > 0) return error('gh_no_access', 403);
           return json(options[url.searchParams.get('kind')] ?? []);

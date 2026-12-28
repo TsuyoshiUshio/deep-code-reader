@@ -36,7 +36,7 @@ const heading = (tagName, { id, align }) => ({
   tagName, attribs: { ...(id?.startsWith(headingPrefix) ? { id } : {}), ...(align ? { align } : {}) },
 });
 
-export function renderMarkdown(text, file = '') {
+export function renderMarkdown(text, file = '', { headings: headingIds = true, images = true } = {}) {
   const source = text.replace(/^---[ \t]*\r?\n(?=[\w-]+[ \t]*:)(?:[^\n]*\n)*?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/, '\n');
   return sanitizeHtml(markdown.render(source), {
     allowedTags,
@@ -50,7 +50,7 @@ export function renderMarkdown(text, file = '') {
     allowProtocolRelative: false,
     nonTextTags: ['script', 'style', 'textarea', 'option', 'iframe', 'form'],
     transformTags: {
-      ...Object.fromEntries(headings.map(tag => [tag, heading])),
+      ...Object.fromEntries(headings.map(tag => [tag, headingIds ? heading : () => ({ tagName: tag, attribs: {} })])),
       a: (_, { href = '', title }) => {
         href = href.trim();
         const attribs = title ? { title } : {};
@@ -65,7 +65,7 @@ export function renderMarkdown(text, file = '') {
         if (/^https?:/i.test(src) || src.startsWith('//')) {
           return { tagName: 'span', attribs: { title: src }, text: alt };
         }
-        const local = src && !src.startsWith('#') && workspaceLink(src, file);
+        const local = images && src && !src.startsWith('#') && workspaceLink(src, file);
         if (!local?.path) return { tagName: 'span', attribs: {}, text: alt };
         return { tagName: 'img', attribs: { src: `api/asset?${new URLSearchParams({ path: local.path })}`, alt,
           ...(title ? { title } : {}), ...(width ? { width } : {}), ...(height ? { height } : {}) } };

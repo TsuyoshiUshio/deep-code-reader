@@ -8,7 +8,7 @@ import { createPrefs } from './prefs.mjs';
 import { locateFile, ReaderError } from './workspace.mjs';
 
 const bodyLimit = 64 * 1024;
-const statuses = { bad_request: 400, outside_workspace: 403, not_found: 404, send_failed: 502, internal: 500,
+const statuses = { bad_request: 400, outside_workspace: 403, not_found: 404, send_failed: 502, comment_failed: 502, internal: 500,
   not_git: 400, gh_missing: 503, gh_auth: 401, gh_no_access: 403, azdo_auth: 401, azdo_no_access: 403, revision_missing: 404 };
 const bad = (message) => new ReaderError('bad_request', message);
 const missing = () => new ReaderError('not_found', 'The endpoint or asset was not found.');
@@ -17,15 +17,15 @@ const assetCsp = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
 const types = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.css': 'text/css',
   '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.woff2': 'font/woff2' };
 
-async function jsonBody(req) {
+async function jsonBody(req, limit = bodyLimit) {
   if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) throw bad('Send application/json.');
-  if (Number(req.headers['content-length']) > bodyLimit) throw bad('The JSON body is too large.');
+  if (Number(req.headers['content-length']) > limit) throw bad('The JSON body is too large.');
   const parts = [];
   let length = 0;
   // Do not destroy the socket on an early iterator return; it carries the error response.
   for await (const part of req.iterator({ destroyOnReturn: false })) {
     length += part.length;
-    if (length > bodyLimit) throw bad('The JSON body is too large.');
+    if (length > limit) throw bad('The JSON body is too large.');
     parts.push(part);
   }
   try {
@@ -75,6 +75,7 @@ export async function startServer({ root, scope, focus, send, port = 0, pulls })
     links: (params) => app.links(params.get('path')),
     callgraph: (params) => app.graph(params.get('path')),
     scopes: (params) => app.scopes(params.get('kind')),
+    comments: () => app.comments(),
     prefs: () => prefs.get(),
   };
   const posts = {
@@ -82,6 +83,8 @@ export async function startServer({ root, scope, focus, send, port = 0, pulls })
     scope: (scope) => app.setScope(scope),
     selection: async ({ selection }) => { await app.setSelection(selection); return { ok: true }; },
     ask: async (body) => { await app.ask(body); return { ok: true }; },
+    'comments/reply': (body) => app.editComment(body, true),
+    'comments/resolve': (body) => app.editComment(body, false),
     prefs: (body) => prefs.update(body),
   };
   const server = createServer(async (req, res) => {
@@ -115,7 +118,7 @@ export async function startServer({ root, scope, focus, send, port = 0, pulls })
         if (req.method === 'GET' && Object.hasOwn(gets, key)) {
           json(res, await gets[key](new URLSearchParams(query.join('?'))));
         } else if (req.method === 'POST' && Object.hasOwn(posts, key)) {
-          json(res, await posts[key](await jsonBody(req)));
+          json(res, await posts[key](await jsonBody(req, key === 'comments/reply' ? 384 * 1024 : bodyLimit)));
         } else throw missing();
       } else if (req.method === 'GET') {
         await serveStatic(route, res);
