@@ -31,6 +31,165 @@ async function commit(root, title) {
 const text = (view) => view.lines.map((line) => line.map(([, value]) => value).join('')).join('\n');
 const rev = (sha) => ({ kind: 'commit', sha });
 
+test('GitHub review and commit comments are scoped, sanitized, and written as JSON variables', async t => {
+  const root = await repo(t, { 'nested/main.js': 'old', 'outside.js': 'outside' });
+  const baseRefOid = await commit(root, 'Base');
+  await put(root, 'nested/main.js', 'new');
+  const headRefOid = await commit(root, 'Head');
+  const url = 'https://github.com/example/reader/pull/42';
+  const review = (id, body = id) => ({ id, body, url: `${url}#${id}`, createdAt: '2026-01-01', author: { login: 'reviewer' } });
+  const row = (id, options = {}) => ({ id, line: 4, startLine: 3, path: 'nested/main.js', diffSide: 'RIGHT',
+    isResolved: false, isOutdated: false, viewerCanResolve: true, viewerCanReply: true,
+    comments: { nodes: [review(`${id}-1`, '# Heading\n\n<img src=x onerror=alert(1)> <script>bad()</script>')] }, ...options });
+  const writes = [];
+  let head = headRefOid;
+  const provider = github({ gh: async (_root, args, stdin) => {
+    if (args[0] === 'pr') return JSON.stringify({ url, baseRefOid, headRefOid, title: 'Review' });
+    if (args.includes('--input')) {
+      writes.push(JSON.parse(stdin));
+      const { query } = writes.at(-1);
+      if (query.includes('unresolveReviewThread')) return '{"errors":[{}]}';
+      return JSON.stringify({ data: query.includes('addPullRequest')
+        ? { addPullRequestReviewThreadReply: { comment: { id: 'new' } } }
+        : { resolveReviewThread: { thread: { id: 'head' } } } });
+    }
+    if (args[1] !== 'graphql') return JSON.stringify([[{ id: 8, path: 'nested/main.js', line: 1, body: 'Commit note',
+      html_url: `${url}#commit`, created_at: '2026', user: { login: 'author' } }], []]);
+    assert.ok(args.includes('--paginate') && args.includes('--slurp'));
+    assert.ok(args.includes('owner=example') && args.includes('name=reader'));
+    const field = /([a-zA-Z]+)\(first:100,after:\$endCursor\)/.exec(args.find(arg => arg.startsWith('query=')))[1];
+    const pages = field === 'reviewThreads' ? [[row('head'), row('old', { isOutdated: true })],
+      [row('base', { diffSide: 'LEFT', isResolved: true, viewerCanUnresolve: true }), row('outside', { path: 'outside.js' })]]
+      : field === 'reviews' ? [[review('empty', ' ')], [review('summary')]] : [[review('general')], []];
+    return JSON.stringify(pages.map(nodes => ({ data: { repository: { pullRequest: { headRefOid: head, [field]: { nodes } } } } })));
+  } });
+  const server = await startServer({ root: path.join(root, 'nested'), scope: { kind: 'pr', number: 42 },
+    pulls: pullRequests({ github: provider }) });
+  t.after(() => server.close());
+  const get = () => fetch(`${server.url}api/comments`).then(r => r.json());
+  const post = (route, body) => fetch(`${server.url}api/${route}`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const first = await get();
+  assert.equal(first.moved, false);
+  const threads = Object.fromEntries(first.threads.map(thread => [new URL(thread.url).hash.slice(1).replace(/-1$/, ''), thread]));
+  assert.deepEqual(Object.keys(threads).sort(), ['base', 'general', 'head', 'old', 'outside', 'summary']);
+  assert.equal(threads.head.path, 'main.js');
+  assert.deepEqual(threads.head.range, { start: 3, end: 4 });
+  assert.equal(threads.outside.path, null);
+  assert.equal(threads.old.range, null);
+  assert.equal(threads.base.side, 'base');
+  assert.equal(threads.general.canReply, false);
+  assert.equal(threads.summary.resolved, null);
+  assert.doesNotMatch(threads.head.comments[0].html, /onerror|<script|bad\(\)|\bid=/);
+  head = 'f'.repeat(40);
+  const moved = await get();
+  assert.equal(moved.moved, true);
+  assert.equal(moved.threads.find(thread => thread.id === threads.head.id).range, null);
+  assert.deepEqual(moved.threads.find(thread => thread.id === threads.base.id).range, { start: 3, end: 4 });
+  assert.equal((await post('comments/reply', { id: threads.head.id, text: ' \t ' })).status, 400);
+  assert.equal((await post('comments/reply', { id: threads.head.id, text: 'x'.repeat(60_001) })).status, 400);
+  assert.equal((await post('comments/resolve', { id: threads.head.id, resolved: 'true' })).status, 400);
+  assert.equal((await post('comments/reply', { id: threads.general.id, text: 'reply' })).status, 400);
+  const body = '@reader\n確認しました。\n' + '日'.repeat(35_000);
+  assert.equal((await post('comments/reply', { id: threads.head.id, text: body })).status, 200);
+  assert.equal((await post('comments/resolve', { id: threads.head.id, resolved: true })).status, 200);
+  assert.equal((await post('comments/resolve', { id: threads.base.id, resolved: false })).status, 502);
+  assert.deepEqual(writes.map(item => item.variables.input),
+    [{ pullRequestReviewThreadId: 'head', body }, { threadId: 'head' }, { threadId: 'base' }]);
+  assert.equal((await post('scope', rev(headRefOid))).status, 200);
+  assert.equal((await post('comments/reply', { id: threads.head.id, text: body })).status, 404);
+  const commits = await get();
+  assert.equal(commits.threads[0].path, 'main.js');
+  assert.equal(commits.threads[0].canReply, false);
+  await post('scope', { kind: 'all' });
+  assert.deepEqual(await get(), { threads: [], moved: false });
+  assert.equal(writes.length, 3);
+});
+
+test('Azure DevOps tracks the selected iteration and does not send stale or unconfirmed writes again', async t => {
+  const root = await repo(t, { 'nested/main.js': 'old', 'nested/removed.js': 'removed' });
+  const base = await commit(root, 'Base');
+  await put(root, 'nested/main.js', 'new');
+  await rm(path.join(root, 'nested/removed.js'));
+  const head = await commit(root, 'Head');
+  await git(root, ['remote', 'add', 'origin', 'https://dev.azure.com/fixture/sample/_git/reader']);
+  const calls = [];
+  let matching = true, blockCredential;
+  let notifyCredential;
+  const barrier = new Promise(resolve => { notifyCredential = resolve; });
+  const person = { id: 'ac96e0aa-b36f-40f3-afcc-201d584428ab', displayName: 'Reader' };
+  const provider = azdo({
+    credential: async () => {
+      if (blockCredential) {
+        notifyCredential();
+        await blockCredential;
+      }
+      return 'username=test\npassword=fake\n';
+    },
+    fetch: async (url, opts) => {
+      const { pathname, searchParams } = new URL(url);
+      calls.push({ pathname, params: Object.fromEntries(searchParams), method: opts.method, body: opts.body && JSON.parse(opts.body) });
+      if (pathname.endsWith('/iterations')) return Response.json({ value: [
+        { id: 1, sourceRefCommit: { commitId: base } }, { id: 2, sourceRefCommit: { commitId: matching ? head : base } },
+        { id: 3, sourceRefCommit: { commitId: 'f'.repeat(40) } },
+      ] });
+      if (pathname.endsWith('/threads')) return Response.json({ value: [
+        { id: 1, status: 'pending', threadContext: { filePath: '/nested/main.js', rightFileStart: { line: 5 }, rightFileEnd: { line: 6 } },
+          comments: [{ id: 1, commentType: 'system' }, { id: 2, isDeleted: true },
+            { id: 3, content: `@<${person.id}>`, author: person }] },
+        { id: 2, status: 'byDesign', threadContext: { filePath: '/nested/removed.js', leftFileStart: { line: 1 } },
+          comments: [{ id: 1, content: 'Base note' }] },
+        { id: 3, isDeleted: true, comments: [{ id: 1, content: 'Deleted' }] },
+        { id: 4, comments: [{ id: 1, commentType: 'system' }] },
+      ] });
+      if (opts.method === 'POST') return Response.json({}, { status: 500 });
+      if (opts.method === 'PATCH') return Response.json({ id: 2, status: 'active' });
+      return Response.json({ title: 'Review', lastMergeSourceCommit: { commitId: head }, lastMergeTargetCommit: { commitId: base } });
+    },
+  });
+  const server = await startServer({ root: path.join(root, 'nested'), scope: { kind: 'pr', number: 42 },
+    pulls: pullRequests({ azdo: provider }) });
+  t.after(() => server.close());
+  const get = () => fetch(`${server.url}api/comments`).then(r => r.json());
+  const post = (route, body) => fetch(`${server.url}api/${route}`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const first = await get();
+  assert.equal(first.moved, false);
+  assert.deepEqual(calls.at(-1).params, { 'api-version': '7.1', $iteration: '2', $baseIteration: '0' });
+  assert.equal(first.threads.length, 2);
+  const [right, left] = first.threads;
+  assert.equal(right.path, 'main.js');
+  assert.equal(right.resolved, false);
+  assert.deepEqual(right.range, { start: 5, end: 6 });
+  assert.equal(right.comments.length, 1);
+  assert.match(right.comments[0].html, /@Reader/);
+  assert.equal(left.side, 'base');
+  assert.equal(left.resolved, true);
+  matching = false;
+  const moved = await get();
+  assert.equal(moved.moved, true);
+  assert.equal(moved.threads[0].range, null);
+  assert.equal(moved.threads[1].range.end, 1);
+  assert.deepEqual(calls.at(-1).params, { 'api-version': '7.1' });
+  const text = '@reader\nこの行を確認しました。';
+  assert.equal((await post('comments/reply', { id: right.id, text })).status, 502);
+  assert.equal((await post('comments/resolve', { id: left.id, resolved: false })).status, 200);
+  let unblock;
+  blockCredential = new Promise(resolve => { unblock = resolve; });
+  const stale = post('comments/reply', { id: right.id, text });
+  await barrier;
+  assert.equal((await post('scope', { kind: 'all' })).status, 200);
+  unblock();
+  assert.equal((await stale).status, 404);
+  assert.equal((await post('scope', { kind: 'pr', number: 43 })).status, 200);
+  assert.equal((await get()).threads.length, 2);
+  assert.equal((await post('comments/reply', { id: right.id, text })).status, 404);
+  assert.deepEqual(calls.filter(call => call.method !== 'GET').map(call => [call.pathname.split('/threads/')[1], call.method, call.body]), [
+    ['1/comments', 'POST', { content: text, parentCommentId: 3, commentType: 1 }],
+    ['2', 'PATCH', { status: 'active' }],
+  ]);
+});
+
 test('commit scope reads historical files, graph, selection and prompt inside a subfolder', async (t) => {
   const folder = 'nested';
   const main = `${folder}/日本 a.js`;

@@ -8,6 +8,7 @@ import { fileCap, ignoredWatchPath, listWorkspace, ReaderError, workspaceRoot } 
 import { diskSource } from './source.mjs';
 import { pullRequests } from './pulls.mjs';
 import { resolveRevision, scopes } from './revision.mjs';
+import { commentFailed, renderComments, scopedThreads } from './comments.mjs';
 
 const imageTypes = new Map(Object.entries({
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
@@ -168,6 +169,42 @@ export class App {
 
   async graph(path) {
     return this.#state.index.graph(path);
+  }
+
+  async comments() {
+    const state = this.#state;
+    if (state.view.kind === 'all') return { threads: [], moved: false };
+    const request = state.commentRequest = (state.commentRequest ?? 0) + 1;
+    const raw = await this.pulls.comments(state.root, state.view);
+    const threads = scopedThreads(state.root, state.view, raw.threads);
+    const list = await renderComments(state.root, { threads, moved: raw.moved });
+    this.#assertCommentScope(state);
+    if (request === state.commentRequest) state.threads = new Map(threads.map(thread => [thread.id, thread]));
+    return list;
+  }
+
+  #assertCommentScope(state) {
+    if (state !== this.#state || this.#closed) throw new ReaderError('not_found', 'This comment thread is no longer in the open revision.');
+  }
+
+  async editComment({ id, text, resolved }, reply) {
+    const state = this.#state;
+    if (typeof id !== 'string' || (reply ? typeof text !== 'string' || !text.trim() || text.length > 60_000
+      : typeof resolved !== 'boolean')) throw new ReaderError('bad_request', 'Send a thread ID and a valid comment update.');
+    const thread = state.threads?.get(id);
+    if (!thread) throw new ReaderError('not_found', 'This comment thread is not in the open revision.');
+    if (!(reply ? thread.canReply : thread.canResolve)) throw new ReaderError('bad_request', 'This comment action is not available.');
+    const assertCurrent = () => this.#assertCommentScope(state);
+    try {
+      if (reply) await this.pulls.reply(state.root, state.view, thread, text, assertCurrent);
+      else await this.pulls.resolveThread(state.root, state.view, thread, resolved, assertCurrent);
+    } catch (error) {
+      assertCurrent();
+      if (['gh_missing', 'gh_auth', 'azdo_auth'].includes(error.code)) throw error;
+      throw commentFailed();
+    }
+    assertCurrent();
+    return { ok: true };
   }
 
   async setSelection(selection) {

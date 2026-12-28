@@ -20,5 +20,15 @@ export function pullRequests({ github = gitHub(), azdo = azureDevOps() } = {}) {
       const repo = await azureRemote(root);
       return repo ? azdo.resolve(root, number, repo) : github.resolve(root, number);
     },
+    async comments(root, view) {
+      const repo = await azureRemote(root);
+      return repo ? azdo.comments(root, view, repo) : github.comments(root, view);
+    },
+    reply(root, view, thread, text, assertCurrent) {
+      return (thread.target.provider === 'azdo' ? azdo : github).reply(root, view, thread, text, assertCurrent);
+    },
+    resolveThread(root, view, thread, resolved, assertCurrent) {
+      return (thread.target.provider === 'azdo' ? azdo : github).resolveThread(root, view, thread, resolved, assertCurrent);
+    },
   };
 }
