@@ -32,7 +32,7 @@ export async function workspaceRoot(input) {
   throw missing();
 }
 
-export async function locateFile(root, input, { allowAbsolute = false } = {}) {
+export function lexicalFile(root, input, { allowAbsolute = false } = {}) {
   if (typeof input !== 'string' || !input || input.includes('\0')) {
     throw new ReaderError('bad_request', 'A file path is required.');
   }
@@ -45,6 +45,11 @@ export async function locateFile(root, input, { allowAbsolute = false } = {}) {
   const resolved = path.resolve(root, value);
   const relative = path.relative(root, resolved);
   if (!isInside(relative)) throw outside();
+  return { resolved, path: slash(relative) };
+}
+
+export async function locateFile(root, input, options) {
+  const { resolved, path: relative } = lexicalFile(root, input, options);
   let physical, info;
   try {
     physical = stripPrefix(await realpath(resolved));
@@ -62,16 +67,19 @@ export async function locateFile(root, input, { allowAbsolute = false } = {}) {
   if (!isInside(path.relative(root, physical))) throw outside();
   try { info = await stat(physical); } catch { throw missing(); }
   if (!info.isFile()) throw missing();
-  return { physical, path: slash(relative), bytes: info.size, mtime: info.mtimeMs };
+  return { physical, path: relative, bytes: info.size, key: `${info.mtimeMs}:${info.size}` };
 }
 
 export async function readLocated(file, limit = 2 * 1024 * 1024) {
-  const result = await readLocatedBytes(file, limit);
+  return decodeText(await readLocatedBytes(file, limit));
+}
+
+export function decodeText(result) {
   if (!result.data) return result;
-  const { path, bytes, mtime, data } = result;
+  const { path, bytes, key, data } = result;
   if (data.includes(0)) return { kind: 'binary', path, bytes };
   const text = data.toString('utf8').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-  return { kind: 'code', path, bytes, mtime, text };
+  return { kind: 'code', path, bytes, key, text };
 }
 
 export async function readLocatedBytes(file, limit) {
@@ -91,7 +99,7 @@ export async function readLocatedBytes(file, limit) {
       if (!read.bytesRead) break;
       bytesRead += read.bytesRead;
     }
-    return { path, bytes: bytesRead, mtime: info.mtimeMs, data: buffer.subarray(0, bytesRead) };
+    return { path, bytes: bytesRead, key: `${info.mtimeMs}:${bytesRead}`, data: buffer.subarray(0, bytesRead) };
   } catch {
     throw missing();
   } finally {
@@ -113,7 +121,7 @@ async function* walk(root, relative = '') {
   }
 }
 
-/** @returns {Promise<Omit<import('../contract.js').Workspace, 'focus'>>} */
+/** @returns {Promise<Omit<import('../contract.js').Workspace, 'focus' | 'view'>>} */
 export async function listWorkspace(root) {
   let names;
   try {

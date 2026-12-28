@@ -29,7 +29,7 @@ async function render(file) {
     try { preview = renderMarkdown(file.text, file.path); } catch {}
   }
   const result = { kind: 'code', path: file.path, bytes: file.bytes, language: language.id,
-    languageLabel: language.label, hasCallGraph: !!language.grammar, styles, preview };
+    languageLabel: language.label, hasCallGraph: !!language.grammar, styles, preview, marks: [], deleted: false };
   const source = file.text.split('\n');
   const plain = () => ({ ...result, highlighted: false, lines: source.map((line) => line ? [[0, line]] : []) });
   if (!language.load || file.bytes > 400 * 1024 || source.some((line) => line.length > 16_384)) return plain();
@@ -55,7 +55,7 @@ export function createHighlighter() {
   const cache = new Map();
   return async (file) => {
     if (file.kind !== 'code') return file;
-    const key = JSON.stringify([file.path, file.mtime, file.bytes]);
+    const key = JSON.stringify([file.path, file.key]);
     const result = cache.get(key) ?? render(file);
     cache.delete(key);
     cache.set(key, result);

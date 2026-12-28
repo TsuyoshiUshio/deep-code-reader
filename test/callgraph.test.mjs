@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SymbolIndex } from '../src/server/callgraph.mjs';
-import { listWorkspace, workspaceRoot } from '../src/server/workspace.mjs';
+import { workspaceRoot } from '../src/server/workspace.mjs';
+import { diskSource } from '../src/server/source.mjs';
 import { fixture, put } from './helpers.mjs';
 
 const edgeTo = (graph, name, from) => graph.edges.find((edge) =>
@@ -9,8 +10,8 @@ const edgeTo = (graph, name, from) => graph.edges.find((edge) =>
 
 async function index(t, files) {
   const root = await workspaceRoot(await fixture(t, files));
-  const symbols = new SymbolIndex(root);
-  return { root, graph: async (path) => symbols.graph(path, (await listWorkspace(root)).files) };
+  const symbols = new SymbolIndex(diskSource(root));
+  return { root, graph: (path) => symbols.graph(path) };
 }
 
 test('JavaScript resolves local and imported calls, not arbitrary same-file members or ambiguous names', async (t) => {

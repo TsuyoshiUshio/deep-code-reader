@@ -4,7 +4,8 @@ import { SymbolIndex } from './callgraph.mjs';
 import { createHighlighter } from './highlight.mjs';
 import { languageFor } from './languages.mjs';
 import { buildPrompt } from './ask.mjs';
-import { ignoredWatchPath, listWorkspace, locateFile, readFile, readLocatedBytes, ReaderError, workspaceRoot } from './workspace.mjs';
+import { ignoredWatchPath, listWorkspace, ReaderError, workspaceRoot } from './workspace.mjs';
+import { diskSource } from './source.mjs';
 
 const imageTypes = new Map(Object.entries({
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
@@ -18,9 +19,9 @@ function range(start, end) {
   return { start, end };
 }
 
-async function selectionAt(root, selection, includeLongCode = true) {
+async function selectionAt(reader, selection, includeLongCode = true) {
   const lines = range(selection?.start, selection?.end);
-  const file = await readFile(root, selection.path);
+  const file = await reader.read(await reader.locate(selection.path));
   if (file.kind !== 'code') throw new ReaderError('bad_request', 'Select lines in a text file under 2 MB.');
   const source = file.text.split('\n');
   if (lines.end > source.length) throw badRange();
@@ -40,12 +41,13 @@ export class App {
   async setWorkspace(input, focusInput) {
     const root = await workspaceRoot(input);
     const workspace = await listWorkspace(root);
-    const focus = focusInput ? await this.#locateFocus(root, focusInput) : null;
+    const state = { root, workspace: Promise.resolve(workspace), selection: null, view: { kind: 'all' } };
+    const source = diskSource(root, () => this.#listing(state));
+    const focus = focusInput ? await this.#locateFocus(source, focusInput) : null;
     if (this.#closed) throw new ReaderError('internal', 'The canvas is closed.');
     this.#watcher?.close();
     clearTimeout(this.#timer);
-    const state = { root, workspace: Promise.resolve(workspace), focus, selection: null,
-      index: new SymbolIndex(root), highlight: createHighlighter() };
+    Object.assign(state, { source, focus, index: new SymbolIndex(source), highlight: createHighlighter() });
     this.#state = state;
     try {
       const watcher = watch(root, { recursive: true, persistent: false }, (_, filename) => {
@@ -62,7 +64,7 @@ export class App {
     } catch {}
     this.#publish({ type: 'workspace-changed' });
     if (focus) this.#publish({ type: 'focus', selection: focus });
-    return { ...workspace, focus };
+    return { ...workspace, focus, view: state.view };
   }
 
   #listing(state) {
@@ -71,12 +73,12 @@ export class App {
 
   async workspace() {
     const state = this.#state;
-    return { ...await this.#listing(state), focus: state.focus };
+    return { ...await this.#listing(state), focus: state.focus, view: state.view };
   }
 
-  async #locateFocus(root, { path, startLine, endLine = startLine }) {
+  async #locateFocus(source, { path, startLine, endLine = startLine }) {
     const lines = range(startLine === undefined ? 1 : startLine, endLine === undefined ? 1 : endLine);
-    const located = await locateFile(root, path, { allowAbsolute: true });
+    const located = await source.locate(path, { allowAbsolute: true });
     if (startLine === undefined && endLine === undefined && languageFor(located.path).id === 'markdown') {
       return { path: located.path };
     }
@@ -85,7 +87,7 @@ export class App {
 
   async focus(input) {
     const state = this.#state;
-    const selection = await this.#locateFocus(state.root, input);
+    const selection = await this.#locateFocus(state.source, input);
     if (state === this.#state && !this.#closed) {
       state.focus = selection;
       state.selection = null;
@@ -95,38 +97,37 @@ export class App {
   }
 
   async file(path) {
-    const { root, highlight } = this.#state;
-    return highlight(await readFile(root, path));
+    const { source, highlight } = this.#state;
+    return highlight(await source.read(await source.locate(path)));
   }
 
   async asset(path) {
-    const file = await locateFile(this.#state.root, path);
+    const { source } = this.#state;
+    const file = await source.locate(path);
     const type = imageTypes.get(extname(file.path).toLowerCase());
-    if (!type || !imageTypes.has(extname(file.physical).toLowerCase())) {
+    if (!type || !imageTypes.has(extname(file.physical ?? file.path).toLowerCase())) {
       throw new ReaderError('not_found', 'The image was not found.');
     }
-    const { data } = await readLocatedBytes(file, 8 * 1024 * 1024);
+    const { data } = await source.readBytes(file, 8 * 1024 * 1024);
     if (!data) throw new ReaderError('bad_request', 'The image is too large.');
     return { type, data };
   }
 
   async graph(path) {
-    const state = this.#state;
-    const { files } = await this.#listing(state);
-    return state.index.graph(path, files);
+    return this.#state.index.graph(path);
   }
 
   async setSelection(selection) {
     const state = this.#state;
-    const value = selection === null ? null : await selectionAt(state.root, selection, false);
+    const value = selection === null ? null : await selectionAt(state.source, selection, false);
     state.selection = value && { path: value.path, start: value.start, end: value.end };
   }
 
   async getSelection() {
-    const { root, selection } = this.#state;
+    const { source, selection } = this.#state;
     if (!selection) return null;
     try {
-      const { path, start, end, code, language } = await selectionAt(root, selection);
+      const { path, start, end, code, language } = await selectionAt(source, selection);
       return { path, range: { start, end }, code, language };
     } catch (error) {
       if (error instanceof ReaderError) return null;
@@ -135,8 +136,8 @@ export class App {
   }
 
   async ask({ selection, question, lang }) {
-    const { root } = this.#state;
-    const { path, start, end, code, language } = await selectionAt(root, selection, false);
+    const { root, source } = this.#state;
+    const { path, start, end, code, language } = await selectionAt(source, selection, false);
     const message = buildPrompt({ selection: { path, start, end }, question, lang, root, code, language });
     try { await this.send(message); } catch { throw new ReaderError('send_failed', 'Copilot did not accept the question.'); }
   }
