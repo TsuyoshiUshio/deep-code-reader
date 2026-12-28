@@ -189,7 +189,7 @@ const marks = {
 };
 
 export async function startMock({ focus = null, prefs: initialPrefs = {}, askDelay = 0, askFailures = 0,
-  extraFiles = 0, scopeFailures = 0, listFailures = 0 } = {}) {
+  extraFiles = 0, scopeFailures = 0, listFailures = 0, clearFailures = 0 } = {}) {
   let prefs = { lang: 'en', sidebarPinned: false, sidebarWidth: 248, askMinimized: false, ...initialPrefs };
   const workspaceFiles = extraFiles ? [...files, ...Array.from({ length: extraFiles }, (_, i) => `vendor/flat/fixture-${i}.mjs`)] : files;
   let workspace = { name: 'lantern-reader', root: 'Q:\\fixture\\lantern-reader', isGit: true,
@@ -248,13 +248,14 @@ export async function startMock({ focus = null, prefs: initialPrefs = {}, askDel
         }
         if (resource === 'api/scope') {
           requests.scopes.push(body);
-          if (scopeFailures-- > 0) return error('revision_missing', 404);
+          if (scopeFailures-- > 0 || body.kind === 'all' && clearFailures-- > 0) return error('revision_missing', 404);
           const option = options[body.kind]?.find((row) => row.kind === 'pr' ? row.number === body.number : row.sha === body.sha);
           const id = body.kind === 'pr' ? body.number : body.sha;
           const paths = body.kind === 'commit' ? changes.filter((change) => change.path === 'README.md') : changes;
           const next = body.kind === 'all' ? all : { kind: body.kind, title: option?.title ?? 'Direct revision', base,
             head: option?.sha ?? String(id).padEnd(40, '0'), changes: paths, ...(body.kind === 'pr' && { number: body.number }) };
-          workspace = { ...workspace, focus: null, view: next, files: next.kind === 'all' ? workspaceFiles : paths.map(({ path }) => path) };
+          const listing = next.kind === 'all' ? workspaceFiles : [...new Set([...workspaceFiles, ...paths.map(({ path }) => path)])].sort();
+          workspace = { ...workspace, focus: null, view: next, files: listing };
           publish({ type: 'workspace-changed' });
           return json(workspace);
         }
@@ -272,8 +273,12 @@ export async function startMock({ focus = null, prefs: initialPrefs = {}, askDel
           const current = workspace;
           if (path === slowPath) await delay(450);
           if (!current.files.includes(path)) return error('not_found', 404);
-          const file = fileViews.get(path) ?? view(path, ['// Fixture file', '', 'export function example() {}']);
-          return json(current.view.kind === 'all' ? file : { ...file, marks: marks[path] ?? [], deleted: path === oldPath });
+          const scoped = current.view.kind !== 'all';
+          const file = scoped && path === 'docs/reading.md'
+            ? { ...view(path, ['# Reading at head']), preview: await renderMarkdown('# Reading at head', path) }
+            : fileViews.get(path) ?? view(path, ['// Fixture file', '', 'export function example() {}']);
+          return json(!scoped ? file : { ...file, marks: current.view.changes.some(change => change.path === path) ? marks[path] ?? [] : [],
+            deleted: path === oldPath });
         }
         if (resource === 'api/callgraph') {
           const path = url.searchParams.get('path');
