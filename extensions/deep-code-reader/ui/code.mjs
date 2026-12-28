@@ -4,6 +4,16 @@ const rowHeight = 24;
 const chunkSize = 160;
 const rowNumber = row => Number(row.dataset.line);
 
+function lowerBound(items, test) {
+  let first = 0, last = items.length;
+  while (first < last) {
+    const mid = Math.floor((first + last) / 2);
+    if (test(items[mid])) last = mid;
+    else first = mid + 1;
+  }
+  return first;
+}
+
 function sourcePosition(root, node, offset) {
   const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
   const line = element.closest('.source-line');
@@ -108,6 +118,9 @@ export function createCode({ get, toolbar, restoreAsk, select, follow }) {
   let pendingLinks = null;
   let landed = null;
   let frame = 0;
+  let decorations = new Map();
+  let lanes = [];
+  let chunks = [];
 
   function placeToolbar() {
     frame = 0;
@@ -117,8 +130,9 @@ export function createCode({ get, toolbar, restoreAsk, select, follow }) {
     const viewport = root.clientHeight;
     const height = Math.min(toolbar.scrollHeight + 2, viewport - padding * 2);
     const bottom = Math.max(padding, viewport - height - padding);
-    const first = body.offsetTop + (selection.start - 1) * rowHeight - scroll.scrollTop;
-    const after = body.offsetTop + selection.end * rowHeight - scroll.scrollTop;
+    const origin = scroll.getBoundingClientRect().top;
+    const first = lines[selection.start - 1].getBoundingClientRect().top - origin;
+    const after = lines[selection.end - 1].getBoundingClientRect().bottom - origin;
     let top;
     let maxHeight = viewport - padding * 2;
     if (first < 0 && after <= 0) top = padding;
@@ -132,6 +146,26 @@ export function createCode({ get, toolbar, restoreAsk, select, follow }) {
     } else {
       top = first + rowHeight + padding;
       maxHeight = Math.max(0, viewport - top - padding);
+    }
+    const laneBefore = lanes[lowerBound(lanes, line => line >= selection.start) - 1];
+    const laneAfter = lanes[lowerBound(lanes, line => line >= selection.end)];
+    const above = decorations.get(laneBefore)?.panel.getBoundingClientRect();
+    const below = decorations.get(laneAfter)?.panel.getBoundingClientRect();
+    const intersects = box => box && top < box.bottom - origin && top + Math.min(height, maxHeight) > box.top - origin;
+    if (intersects(above) || intersects(below)) {
+      const gap = (start, end) => ({ start: Math.max(padding, start), end: Math.min(viewport - padding, end) });
+      const gaps = [
+        gap(after + padding, below ? below.top - origin - padding : viewport),
+        gap(above ? above.bottom - origin + padding : 0, first - padding),
+        ...(above ? [gap(0, above.top - origin - padding / 2)] : []),
+        ...(below ? [gap(below.bottom - origin + padding / 2, viewport)] : []),
+      ];
+      const space = ({ start, end }) => end - start;
+      const best = gaps.find(item => space(item) >= height) ?? gaps.sort((a, b) => space(b) - space(a))[0];
+      if (space(best) >= Math.min(64, height)) {
+        maxHeight = space(best);
+        top = Math.max(best.start, Math.min(top, best.end - height));
+      }
     }
     toolbar.style.top = `${top}px`;
     toolbar.style.maxHeight = `${maxHeight}px`;
@@ -156,9 +190,11 @@ export function createCode({ get, toolbar, restoreAsk, select, follow }) {
   function jump(line, flash = false) {
     const row = lines[line - 1];
     if (!row) return;
-    const target = body.offsetTop + (line - 1) * rowHeight;
-    if (target < scroll.scrollTop + 12 || target + rowHeight > scroll.scrollTop + scroll.clientHeight - 20) {
-      scroll.scrollTop = target - Math.min(100, scroll.clientHeight / 4);
+    const origin = scroll.getBoundingClientRect().top;
+    const rect = row.getBoundingClientRect();
+    const target = rect.top - origin;
+    if (target < 12 || rect.bottom - origin > scroll.clientHeight - 20) {
+      scroll.scrollTop += target - Math.min(100, scroll.clientHeight / 4);
     }
     if (flash && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       row.animate([{ boxShadow: 'inset 0 0 0 1px var(--lantern)' }, { boxShadow: 'inset 0 0 0 1px transparent' }],
@@ -228,7 +264,10 @@ export function createCode({ get, toolbar, restoreAsk, select, follow }) {
     sheet = styleRules(file.styles);
     document.adoptedStyleSheets = [...sheets, sheet];
     let columns = 0;
-    const chunks = [];
+    chunks = [];
+    decorations = new Map();
+    lanes = [];
+    body.classList.remove('has-comments');
     lines = [];
     gutters = [];
     painted = null;
@@ -288,6 +327,43 @@ export function createCode({ get, toolbar, restoreAsk, select, follow }) {
     });
   }
 
+  function decorate(next, anchor) {
+    const row = lines[anchor - 1];
+    const top = row?.getBoundingClientRect().top;
+    const touched = new Set();
+    for (const [line, { marker, panel }] of decorations) {
+      marker.remove();
+      panel?.remove();
+      touched.add(Math.floor((line - 1) / chunkSize));
+    }
+    for (const [line, { marker, panel }] of next) {
+      const row = lines[line - 1];
+      if (!row) continue;
+      row.firstChild.after(marker);
+      if (panel) row.after(panel);
+      touched.add(Math.floor((line - 1) / chunkSize));
+    }
+    decorations = next;
+    lanes = [...next].filter(([, { panel }]) => panel).map(([line]) => line).sort((a, b) => a - b);
+    body.classList.toggle('has-comments', next.size > 0);
+    for (const i of touched) chunks[i]?.classList.toggle('expanded-chunk', Boolean(chunks[i].querySelector('.comment-lane')));
+    if (row && row.isConnected) scroll.scrollTop += row.getBoundingClientRect().top - top;
+    schedule();
+  }
+
+  function rowAt(y) {
+    function lastBefore(nodes, lo, hi) {
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (nodes[mid].getBoundingClientRect().top <= y) lo = mid;
+        else hi = mid - 1;
+      }
+      return lo;
+    }
+    const first = lastBefore(chunks, 0, chunks.length - 1) * chunkSize;
+    return 1 + lastBefore(lines, first, Math.min(first + chunkSize, lines.length) - 1);
+  }
+
   function choose(start, end) {
     select({ start: Math.min(start, end), end: Math.max(start, end) }, start);
   }
@@ -309,9 +385,7 @@ export function createCode({ get, toolbar, restoreAsk, select, follow }) {
   });
   body.addEventListener('pointermove', event => {
     if (gesture?.kind !== 'gutter' || gesture.pointer !== event.pointerId) return;
-    const y = event.clientY - body.getBoundingClientRect().top;
-    const n = Math.max(1, Math.min(lines.length, Math.floor(y / rowHeight) + 1));
-    choose(gesture.anchor, n);
+    choose(gesture.anchor, rowAt(event.clientY));
   });
   document.addEventListener('pointerup', event => {
     if (gesture?.pointer !== event.pointerId) return;
@@ -350,7 +424,8 @@ export function createCode({ get, toolbar, restoreAsk, select, follow }) {
     }
     if (['ArrowLeft', 'ArrowRight'].includes(event.key)) {
       const row = event.target.closest('.code-row');
-      const stops = [...row.querySelectorAll('.gutter, .definition-link')];
+      if (!row) return;
+      const stops = [...row.querySelectorAll('.gutter, .comment-marker, .definition-link')];
       const stop = stops[stops.indexOf(event.target) + (event.key === 'ArrowRight' ? 1 : -1)];
       if (!stop) return;
       event.preventDefault();
@@ -366,5 +441,18 @@ export function createCode({ get, toolbar, restoreAsk, select, follow }) {
     focusLine(next);
     if (event.shiftKey) choose(get().anchor ?? line, next);
   });
-  return { root, scroll, mount, translate, paint, link, land, jump, focusLine, schedule };
+  document.addEventListener('copy', event => {
+    const selection = window.getSelection();
+    if (!decorations.size || !event.clipboardData || !selection?.rangeCount || selection.isCollapsed) return;
+    const range = selection.getRangeAt(0);
+    const start = sourcePosition(body, range.startContainer, range.startOffset);
+    const end = sourcePosition(body, range.endContainer, range.endOffset);
+    if (!start || !end || start.line === end.line) return;
+    const text = mounted.lines.slice(start.line - 1, end.line).map(line => line.map(([, piece]) => piece).join(''));
+    text[text.length - 1] = text.at(-1).slice(0, end.column);
+    text[0] = text[0].slice(start.column);
+    event.clipboardData.setData('text/plain', text.join('\n'));
+    event.preventDefault();
+  });
+  return { root, scroll, mount, translate, paint, link, land, jump, focusLine, schedule, decorate };
 }
