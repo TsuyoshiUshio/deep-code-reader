@@ -89,12 +89,15 @@ export function createTree({ get, update, open, choosing }) {
   const note = el('div', { class: 'tree-note', role: 'status' });
   let index = indexTree([]);
   let indexedWorkspace;
+  let indexedListing;
   let rows = [];
   let positions = new Map();
   let windowStart = -1;
   let windowEnd = -1;
   let capped = false;
   let changes = new Map();
+  let changedParents = new Set();
+  const isExpanded = (model, key) => model.expanded.get(key) ?? changedParents.has(key);
 
   function populate(force = false) {
     const start = Math.max(0, Math.floor(tree.scrollTop / rowHeight) - 6);
@@ -108,10 +111,11 @@ export function createTree({ get, update, open, choosing }) {
     if (rows[active] && !indexes.includes(active)) indexes.push(active);
     const items = indexes.map(i => {
       const { entry, position = i + 1, size = rows.length } = rows[i];
-      const expanded = model.expanded.has(entry.key);
+      const expanded = isExpanded(model, entry.key);
       const selected = !entry.children && file.path === entry.key;
       const change = !entry.children && changes.get(entry.key);
-      const status = change && t.scope.status[change.status];
+      const dot = entry.children && !expanded && changedParents.has(entry.key);
+      const status = dot ? t.scope.containsChanges : change && t.scope.status[change.status];
       const mark = entry.children
         ? el('span', { class: `folder-mark${expanded ? ' expanded' : ''}` }, icon('forward'), icon('folder'))
         : el('span', { class: `file-mark ${extensionGroup(entry.key)}`, 'aria-hidden': 'true' }, icon('file'));
@@ -122,6 +126,7 @@ export function createTree({ get, update, open, choosing }) {
         'aria-label': status ? `${entry.label}, ${status}` : null, 'data-index': i },
       mark, el('span', { class: 'tree-label' }, entry.label),
       entry.context && el('span', { class: 'tree-context' }, entry.context),
+      dot && el('span', { class: 'tree-change-dot', 'aria-hidden': 'true' }),
       change && el('span', { class: `tree-status ${change.status}`, 'aria-hidden': 'true', title: status }, t.scope.letters[change.status]));
       row.style.setProperty('--depth', entry.level - 1);
       row.style.top = `${i * rowHeight}px`;
@@ -144,7 +149,7 @@ export function createTree({ get, update, open, choosing }) {
       function visit(entries) {
         entries.forEach((entry, i) => {
           rows.push({ entry, position: i + 1, size: entries.length });
-          if (entry.children && model.expanded.has(entry.key)) visit(entry.children);
+          if (entry.children && isExpanded(model, entry.key)) visit(entry.children);
         });
       }
       visit(index.roots);
@@ -155,13 +160,15 @@ export function createTree({ get, update, open, choosing }) {
 
   function render({ rebuildRows = false, reveal = false } = {}) {
     const { workspace, file, tree: model, t } = get();
-    if (indexedWorkspace !== workspace.data) {
+    if (indexedWorkspace !== workspace.data || indexedListing !== model.listing) {
       indexedWorkspace = workspace.data;
-      index = indexTree(indexedWorkspace?.files ?? []);
+      indexedListing = model.listing;
       changes = new Map(indexedWorkspace?.view?.changes?.map((change) => [change.path, change]));
-      if (changes.size && !model.expanded.size) {
-        const expanded = new Set([...index.lookup.values()].flatMap((entry) => entry.parents));
-        update({ tree: { ...model, expanded } });
+      const files = indexedWorkspace?.view?.changes && model.listing === 'changed' ? [...changes.keys()] : indexedWorkspace?.files ?? [];
+      index = indexTree(files);
+      changedParents = new Set();
+      for (const path of changes.keys()) {
+        for (const parent of index.lookup.get(path).parents) changedParents.add(parent);
       }
       rebuildRows = true;
     }
@@ -169,7 +176,9 @@ export function createTree({ get, update, open, choosing }) {
       const current = index.lookup.get(file.path);
       if (current) {
         const currentModel = get().tree;
-        update({ tree: { ...currentModel, active: current.key, expanded: new Set([...currentModel.expanded, ...current.parents]) } });
+        const expanded = new Map(currentModel.expanded);
+        for (const parent of current.parents) if (!isExpanded(currentModel, parent)) expanded.set(parent, true);
+        update({ tree: { ...currentModel, active: current.key, expanded } });
         rebuildRows = true;
       }
     }
@@ -182,7 +191,7 @@ export function createTree({ get, update, open, choosing }) {
     }
     tree.setAttribute('aria-label', t.files);
     note.textContent = !rows.length && model.query.trim() ? t.noMatches : capped ? t.moreMatches :
-      workspace.data?.truncated ? t.listTruncated : '';
+      workspace.data?.truncated && (!workspace.data.view?.changes || model.listing === 'all') ? t.listTruncated : '';
     populate(true);
   }
 
@@ -203,16 +212,14 @@ export function createTree({ get, update, open, choosing }) {
 
   function expand(entry, yes) {
     const model = get().tree;
-    const expanded = new Set(model.expanded);
-    if (yes) expanded.add(entry.key);
-    else expanded.delete(entry.key);
+    const expanded = new Map(model.expanded).set(entry.key, yes);
     update({ tree: { ...model, expanded, active: entry.key } });
     render({ rebuildRows: true });
   }
 
   function choose(entry) {
     if (!entry) return;
-    if (entry.children) expand(entry, !get().tree.expanded.has(entry.key));
+    if (entry.children) expand(entry, !isExpanded(get().tree, entry.key));
     else open(entry.key);
   }
 
@@ -251,7 +258,7 @@ export function createTree({ get, update, open, choosing }) {
     const i = positions.get(get().tree.active) ?? 0;
     const entry = rows[i]?.entry;
     if (!entry) return;
-    const expanded = get().tree.expanded.has(entry.key);
+    const expanded = isExpanded(get().tree, entry.key);
     switch (event.key) {
       case 'ArrowDown': activate(Math.min(rows.length - 1, i + 1)); break;
       case 'ArrowUp': activate(Math.max(0, i - 1)); break;

@@ -11,7 +11,7 @@ import { createTree } from './tree.mjs';
 const defaultLang = navigator.language.toLowerCase().startsWith('ja') ? 'ja' : 'en';
 const defaultPrefs = { lang: null, sidebarPinned: false, sidebarWidth: 256, askMinimized: false };
 const blank = phase => ({ phase, path: null, data: null, request: 0 });
-const treeStart = () => ({ active: null, expanded: new Set(), query: '' });
+const treeStart = () => ({ active: null, expanded: new Map(), query: '', listing: 'changed' });
 const emptyHistory = () => ({ entries: [], cursor: -1 });
 const sameRange = (a, b) => a?.path === b?.path && a?.start === b?.start && a?.end === b?.end;
 const sameJump = (a, b) => a?.path === b.path && a.fragment === b.fragment && sameRange(a.range, b.range);
@@ -84,7 +84,10 @@ const tree = createTree({ get, update, choosing: () => scope.choosing(), open: p
   }
   openFile(path, null, { focusTab: true });
 } });
-const scope = createScope({ get, tree, api, change: setScope, resetFilter() {
+const scope = createScope({ get, tree, api, change: setScope, setListing(listing) {
+  update({ tree: { ...state.tree, listing } });
+  tree.render({ reveal: true });
+}, resetFilter() {
   tree.clear();
   update({ tree: { ...state.tree, query: '', active: null } });
   tree.render({ rebuildRows: true, reveal: true });
@@ -281,7 +284,8 @@ function introductoryView() {
   if (workspace.phase === 'error') return emptyView(t.loadFailed, '', { brand: true, actions: [
     button(t.retry, null, () => refreshWorkspace(), { className: 'primary' }),
   ] });
-  if (!workspace.data?.files.length && ['pr', 'commit'].includes(workspace.data?.view?.kind)) {
+  const changes = workspace.data?.view?.changes;
+  if (changes && !changes.length) {
     return emptyView(t.scope.noChanges, '', { actions: [
       button(t.scope.label, 'panel', () => toggleSidebar(true, true), { className: 'primary' }),
     ] });
@@ -293,7 +297,8 @@ function introductoryView() {
     button(t.tipFile, 'search', () => toggleSidebar(true, true), { className: 'tip-search' }),
     el('div', {}, icon('lines'), t.tipSelect),
     el('div', {}, icon('graph'), t.tipGraph));
-  const suggested = workspace.data.files.find(path => /^readme(?:\..+)?$/i.test(path));
+  const readme = path => /^readme(?:\..+)?$/i.test(path);
+  const suggested = changes?.find(({ path }) => readme(path))?.path ?? changes?.[0]?.path ?? workspace.data.files.find(readme);
   const quick = suggested && button(suggested, 'file', () => openFile(suggested), { className: 'suggested-file' });
   return emptyView(t.emptyTitle, t.emptyBody, { brand: true, actions: [tips, quick] });
 }
@@ -463,7 +468,7 @@ async function openFile(path, range = null, { record = true, flash = false, refr
     if (view.preview == null && tab === 'preview') tab = 'code';
     else if (!existing || !refresh) {
       if (desired) tab = 'code';
-      else if (view.preview != null && tab === 'code' && (fragment || state.workspace.data?.view?.kind === 'all')) tab = 'preview';
+      else if (view.preview != null && tab === 'code' && !view.marks?.length && !view.deleted) tab = 'preview';
     }
     update({ file: { phase: 'ready', path, data: view, request: needsFetch ? request : old.request, jump: desired, fragment }, tab });
     renderNavigation();
@@ -548,7 +553,8 @@ function acceptWorkspace(data) {
   const previous = state.workspace.data;
   const switched = previous && data.root !== previous.root;
   const scopeChanged = Boolean(previous && scopeKey(data) !== scopeKey(previous));
-  const carry = scopeChanged && !switched && data.files.includes(state.file.path) ? state.file.path : null;
+  const carry = scopeChanged && !switched && (data.view.changes
+    ? data.view.changes.some(({ path }) => path === state.file.path) : data.files.includes(state.file.path)) ? state.file.path : null;
   const focus = state.workspace.pendingFocus || ((!previous || scopeChanged) && data.focus);
   update({ workspace: { ...state.workspace, phase: 'ready', data, pendingFocus: null, picker: 'closed' } });
   if (scopeChanged) {

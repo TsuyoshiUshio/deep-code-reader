@@ -10,19 +10,23 @@ export function scopeKey(workspace) {
   return JSON.stringify([workspace?.root, view.kind, view.number, view.base, view.head]);
 }
 
-export function createScope({ get, tree, api, change, resetFilter, showSidebar }) {
+export function createScope({ get, tree, api, change, setListing, resetFilter, showSidebar }) {
   let kind = null, options = [], phase = '', error, retry, cursor = 0, generation = 0;
   const segments = Object.fromEntries(kinds.map((key) => [key, button('', null, () => {
-    if (key === 'all') {
-      if (get().workspace.data?.view?.kind === 'all') close();
-      else apply(all);
+    const { workspace, tree: model } = get();
+    const view = workspace.data?.view ?? all;
+    if (key === 'all' || (key === view.kind && (model.listing === 'all' || kind && kind !== key))) {
+      if (view.kind !== 'all') setListing(key === 'all' ? 'all' : 'changed');
+      close();
     } else browse(key);
   })]));
   const control = el('div', { class: 'scope-control', role: 'group', hidden: true }, ...Object.values(segments));
   const title = el('span', { class: 'scope-title' });
   const count = el('span', { class: 'scope-count' });
-  const summary = button('', 'down', () => browse(get().workspace.data.view.kind), { className: 'scope-summary', hidden: true });
-  summary.prepend(title, count);
+  const revision = button('', 'down', () => browse(get().workspace.data.view.kind), { className: 'scope-revision' });
+  revision.prepend(title, count);
+  const clear = button('', 'close', () => apply(all), { className: 'icon-button scope-clear', iconOnly: true });
+  const summary = el('div', { class: 'scope-summary', hidden: true }, revision, clear);
   const chip = button('', null, () => showSidebar(), { className: 'scope-chip', hidden: true });
   const list = el('div', { class: 'scope-options', id: 'scope-options', role: 'listbox', tabindex: '0', hidden: true });
   const message = el('span', { class: 'scope-error-text', role: 'status' });
@@ -78,7 +82,7 @@ export function createScope({ get, tree, api, change, resetFilter, showSidebar }
       await change(scope);
       if (request !== generation) return;
       close();
-      tree.input.focus();
+      (scope.kind === 'all' ? segments.all : tree.input).focus();
     } catch (failure) {
       if (request !== generation) return;
       phase = 'error';
@@ -104,14 +108,17 @@ export function createScope({ get, tree, api, change, resetFilter, showSidebar }
   }
 
   function render() {
-    const { workspace, t } = get();
+    const { workspace, tree: model, t } = get();
     const view = workspace.data?.view ?? all;
     const labels = t.scope;
-    const selected = kind ?? view.kind;
+    const selected = kind ?? (model.listing === 'all' ? 'all' : view.kind);
     control.hidden = !workspace.data?.isGit;
     control.setAttribute('aria-label', labels.label);
     for (const key of kinds) {
       segments[key].textContent = labels[key];
+      const name = view.kind !== 'all' && key === 'all' ? labels.allFiles(view.kind, id(view))
+        : key !== 'all' && key === view.kind ? labels.changedFiles(key, id(view)) : labels[key];
+      setLabel(segments[key], name);
       segments[key].setAttribute('aria-pressed', String(key === selected));
       segments[key].disabled = phase === 'saving';
     }
@@ -119,8 +126,10 @@ export function createScope({ get, tree, api, change, resetFilter, showSidebar }
     chip.hidden = view.kind === 'all';
     if (view.kind !== 'all') {
       title.textContent = `${id(view)} ${view.title}`;
-      summary.title = title.textContent;
-      count.textContent = labels.count(workspace.data.files.length);
+      revision.title = title.textContent;
+      count.textContent = labels.count(view.changes.length);
+      setLabel(clear, labels.close(view.kind, id(view)));
+      clear.disabled = revision.disabled = phase === 'saving';
       chip.textContent = view.kind === 'pr' ? `PR ${id(view)}` : id(view);
       chip.title = labels.showFiles(chip.textContent);
       setLabel(chip, chip.title);

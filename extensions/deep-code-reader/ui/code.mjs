@@ -168,8 +168,10 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
     keyboardLine = 1;
     const marks = new Map(), removals = new Map();
     for (const { kind, start, end } of file.marks ?? []) {
-      if (kind === 'removed') removals.set(Math.max(1, start), start === 0 ? 'before' : 'after');
-      else for (let n = start; n <= end; n++) marks.set(n, kind);
+      if (kind === 'removed') {
+        const line = Math.max(1, start);
+        removals.set(line, [...removals.get(line) ?? [], start === 0 ? 'before' : 'after']);
+      } else for (let n = start; n <= end; n++) marks.set(n, kind);
     }
     for (let i = 0; i < file.lines.length; i += chunkSize) {
       const chunk = el('div', { class: 'code-chunk' });
@@ -177,10 +179,7 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
       chunk.style.setProperty('--chunk-height', `${(end - i) * rowHeight}px`);
       for (let j = i; j < end; j++) {
         const n = j + 1;
-        const mark = marks.get(n);
-        const removed = removals.get(n);
         const gutter = el('button', { class: 'gutter', type: 'button', tabindex: n === 1 ? '0' : '-1',
-          'data-mark': mark ?? null, 'data-removed': removed ?? null,
           'aria-pressed': 'false', 'data-gutter': n }, String(n));
         const source = el('span', { class: 'source-line' });
         let width = 0;
@@ -191,7 +190,8 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
         }
         if (!width) source.append(el('br'));
         columns = Math.max(columns, width);
-        const row = el('div', { class: 'code-row', 'data-line': n }, gutter, source);
+        const row = el('div', { class: 'code-row', 'data-line': n,
+          'data-mark': marks.get(n) ?? null, 'data-removed': removals.get(n)?.join(' ') ?? null }, gutter, source);
         chunk.append(row);
         lines.push(row);
         gutters.push(gutter);
@@ -211,8 +211,9 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
     const { t } = get();
     scroll.setAttribute('aria-label', t.source);
     gutters.forEach((gutter, i) => {
-      const { mark, removed } = gutter.dataset;
-      setLabel(gutter, [t.line(i + 1), t.scope.status[mark], t.scope.removed[removed]].filter(Boolean).join(' · '));
+      const { mark, removed } = lines[i].dataset;
+      const boundaries = removed ? removed.split(' ').map(key => t.scope.removed[key]) : [];
+      setLabel(gutter, [t.line(i + 1), t.scope.status[mark], ...boundaries].filter(Boolean).join(' · '));
     });
   }
 
