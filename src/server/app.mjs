@@ -4,7 +4,7 @@ import { SymbolIndex } from './callgraph.mjs';
 import { createHighlighter } from './highlight.mjs';
 import { languageFor } from './languages.mjs';
 import { buildPrompt } from './ask.mjs';
-import { ignoredWatchPath, listWorkspace, ReaderError, workspaceRoot } from './workspace.mjs';
+import { fileCap, ignoredWatchPath, listWorkspace, ReaderError, workspaceRoot } from './workspace.mjs';
 import { diskSource } from './source.mjs';
 import { github } from './github.mjs';
 import { resolveRevision, scopes } from './revision.mjs';
@@ -98,7 +98,10 @@ export class App {
       this.#requireGit(current);
       Object.assign(state, await resolveRevision(root, scope ?? {}, this.gitHub));
       state.changes = new Map(state.view.changes.map((change) => [change.path, change]));
-      listing = { root, name, isGit, files: [...state.changes.keys()], truncated: false };
+      const unchanged = (await state.source.list()).filter(path => !state.changes.has(path)).sort();
+      const remaining = Math.max(0, fileCap - state.changes.size);
+      const files = [...state.changes.keys(), ...unchanged.slice(0, remaining)].sort();
+      listing = { root, name, isGit, files, truncated: unchanged.length > remaining || files.length > fileCap };
     }
     if (this.#closed) throw new ReaderError('internal', 'The canvas is closed.');
     if (request !== this.#request) return this.workspace();

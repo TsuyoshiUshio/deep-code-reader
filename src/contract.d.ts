@@ -37,6 +37,7 @@ export interface Workspace {
   root: string;
   name: string;
   isGit: boolean;
+  /** In a revision, includes head files and deleted paths. Changed paths are never capped. */
   files: string[];
   view: View;
   /** True when the file list hit its cap. */

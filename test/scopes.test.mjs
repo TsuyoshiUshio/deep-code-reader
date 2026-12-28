@@ -7,6 +7,7 @@ import { git } from '../src/server/git.mjs';
 import { github } from '../src/server/github.mjs';
 import { agentScope } from '../src/server/revision.mjs';
 import { startServer } from '../src/server/server.mjs';
+import { fileCap } from '../src/server/workspace.mjs';
 import { fixture, put } from './helpers.mjs';
 
 async function repo(t, files) {
@@ -53,6 +54,8 @@ test('commit scope reads historical files, graph, selection and prompt inside a 
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   }).then((r) => r.json());
   const workspace = await get('workspace');
+  assert.deepEqual(workspace.files, ['added.txt', 'lib.js', 'old.txt', 'to.txt', '日本 a.js']);
+  assert.equal(workspace.truncated, false);
   assert.deepEqual(workspace.view, { kind: 'commit', title: 'Update', base, head, changes: [
     { path: 'added.txt', status: 'added' }, { path: 'old.txt', status: 'deleted' },
     { path: 'to.txt', from: 'from.txt', status: 'renamed' }, { path: '日本 a.js', status: 'modified' },
@@ -66,6 +69,9 @@ test('commit scope reads historical files, graph, selection and prompt inside a 
   assert.deepEqual(file.marks, [{ kind: 'modified', start: 2, end: 2 }, { kind: 'modified', start: 4, end: 4 }]);
   assert.deepEqual((await app.file('added.txt')).marks, [{ kind: 'added', start: 1, end: 1 }]);
   assert.deepEqual((await app.file('to.txt')).marks, []);
+  const unchanged = await app.file('lib.js');
+  assert.equal(text(unchanged), 'export function helper() {}');
+  assert.deepEqual(unchanged.marks, []);
   const old = await app.file('old.txt');
   assert.equal(text(old), long);
   assert.equal(old.deleted, true);
@@ -112,12 +118,33 @@ test('merge commit compares the first parent, marks removals and drops a stale s
   finish({ kind: 'pr', number: 1, title: 'Slow', base: initial, head: side });
   await slow;
   assert.equal(view.view.base, base);
-  assert.deepEqual(view.files, ['lines.txt']);
+  assert.deepEqual(view.files, ['lines.txt', 'other.txt']);
   assert.equal((await app.workspace()).view.head, head);
   assert.deepEqual((await app.file('lines.txt')).marks, [
     { kind: 'removed', start: 0, end: 0 }, { kind: 'removed', start: 1, end: 1 },
   ]);
   assert.throws(() => agentScope({ pr: 1, commit: head }), { code: 'bad_request' });
+});
+
+test('revision listing caps unchanged files without dropping late changes or deletions', async (t) => {
+  const root = await repo(t, { 'z-deleted.txt': 'old' });
+  const oid = (await git(root, ['hash-object', '-w', '--stdin'], { input: 'unchanged' })).trim();
+  await git(root, ['update-index', '--index-info'], { input: Array.from({ length: fileCap }, (_, i) =>
+    `100644 ${oid}\ta${String(i).padStart(5, '0')}.txt\n`).join('') });
+  await git(root, ['add', 'z-deleted.txt']);
+  await git(root, ['commit', '-m', 'Large tree']);
+  await git(root, ['rm', 'z-deleted.txt']);
+  await put(root, 'z-added.txt', 'new');
+  await git(root, ['add', 'z-added.txt']);
+  await git(root, ['commit', '-m', 'Update']);
+  const head = (await git(root, ['rev-parse', 'HEAD'])).trim();
+  const app = new App(() => {});
+  t.after(() => app.close());
+  await app.setWorkspace(root);
+  const { files, truncated } = await app.setScope(rev(head));
+  assert.equal(truncated, true);
+  assert.equal(files.length, fileCap);
+  assert.deepEqual(files.slice(-3), ['a19997.txt', 'z-added.txt', 'z-deleted.txt']);
 });
 
 test('PR fetch resolves the merge base without writing refs, index, FETCH_HEAD or worktree', async (t) => {

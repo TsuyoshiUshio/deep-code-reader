@@ -4,7 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 const git = promisify(execFile);
-const fileCap = 20_000;
+export const fileCap = 20_000;
 const ignored = new Set(['.git', 'node_modules', 'dist', 'build', 'bin', 'obj', '.venv', 'venv', '__pycache__', '.next', 'coverage', 'target']);
 export const stripPrefix = (value) => value.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '');
 const slash = (value) => path.sep === '\\' ? value.replaceAll('\\', '/') : value;
