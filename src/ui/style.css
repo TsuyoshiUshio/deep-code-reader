@@ -362,7 +362,8 @@ kbd {
 .comment-picker-head strong { margin-inline-end: auto; }
 .comment-list { display: grid; gap: 4px; min-width: 0; }
 .comment-list h3 { margin: 8px 0 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
-.comment-list-row { display: flex; align-items: center; gap: 7px; padding: 5px 6px; text-align: start; border-radius: 5px; overflow-wrap: anywhere; }
+.comment-list-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; min-width: 0; padding: 5px 6px; text-align: start; border-radius: 5px; overflow-wrap: anywhere; }
+.comment-excerpt { flex: 1 1 100%; padding-inline-start: 21px; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .comment-list-row:hover { background: var(--well); }
 .comment-list-row svg { width: 14px; height: 14px; color: var(--muted); }
 .comment-error, .comment-note { margin: 0; font-size: 12px; color: var(--muted); }

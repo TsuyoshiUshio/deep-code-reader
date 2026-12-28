@@ -4,6 +4,7 @@ import { scopeKey } from './scope.mjs';
 
 const fits = (thread, file) => file?.kind === 'code' && thread.path === file.path && thread.range &&
   thread.range.end <= file.lines.length && (thread.side === 'base') === Boolean(file.deleted);
+const excerpt = html => new DOMParser().parseFromString(html, 'text/html').body.textContent.replace(/\s+/g, ' ').trim().slice(0, 160);
 const fresh = key => ({
   key, threads: [], moved: false, error: null, request: 0, loading: false, visible: false, all: false,
   open: new Set(), expanded: new Set(), unplaced: new Set(), drafts: new Map(), pending: new Set(), errors: new Map(),
@@ -11,6 +12,8 @@ const fresh = key => ({
 
 export function createComments({ get, api, code, openFile, canWrite }) {
   let state = fresh(null);
+  let composing = null;
+  let heldAnchor;
   const top = button('', null, () => toggle(!state.visible), {
     className: 'comment-control review-comments', id: 'review-comments', hidden: true, 'aria-controls': 'comment-picker',
   });
@@ -23,7 +26,10 @@ export function createComments({ get, api, code, openFile, canWrite }) {
 
   function accept(workspace) {
     const key = workspace.view.kind === 'all' ? null : scopeKey(workspace);
-    if (key !== state.key) state = fresh(key);
+    if (key !== state.key) {
+      state = fresh(key);
+      composing = null;
+    }
     if (key && !state.loading && !state.error) load();
     else render();
   }
@@ -137,6 +143,13 @@ export function createComments({ get, api, code, openFile, canWrite }) {
         state.drafts.set(id, field.value);
         submit.disabled = pending || !field.value.trim();
       });
+      field.addEventListener('compositionstart', () => { composing = field; });
+      field.addEventListener('compositionend', () => {
+        composing = null;
+        state.drafts.set(id, field.value);
+        render(heldAnchor);
+        heldAnchor = undefined;
+      });
       field.addEventListener('keydown', event => {
         if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.isComposing || event.keyCode === 229) return;
         event.preventDefault();
@@ -193,6 +206,7 @@ export function createComments({ get, api, code, openFile, canWrite }) {
   }
 
   function renderPicker() {
+    if (composing?.isConnected) return;
     const labels = strings();
     top.setAttribute('aria-expanded', String(state.visible));
     picker.hidden = !state.visible;
@@ -215,6 +229,7 @@ export function createComments({ get, api, code, openFile, canWrite }) {
       const row = button(label, placed ? 'forward' : expanded ? 'minimize' : 'down', () => choose(thread), {
         className: 'comment-list-row', 'data-comment-focus': `entry:${thread.id}`, 'aria-expanded': placed ? null : String(expanded),
       });
+      if (!expanded) row.append(el('span', { class: 'comment-excerpt' }, excerpt(thread.comments[0]?.html ?? '')));
       list.append(row);
       if (expanded) list.append(card(thread, { focusKey: control => `picker:${thread.id}:${control}` }));
     }
@@ -229,8 +244,12 @@ export function createComments({ get, api, code, openFile, canWrite }) {
   }
 
   function render(anchor) {
+    if (composing?.isConnected) {
+      heldAnchor = anchor;
+      return;
+    }
     const labels = strings();
-    const count = state.threads.filter(thread => thread.resolved === false).length;
+    const count = state.threads.filter(thread => thread.resolved !== true).length;
     top.hidden = !state.key;
     top.dataset.warning = String(Boolean(state.error));
     top.replaceChildren(icon('comment'), el('span', {}, state.error ? '!' : String(count)));
@@ -241,7 +260,7 @@ export function createComments({ get, api, code, openFile, canWrite }) {
     const active = get().tab === 'code';
     fileToggle.hidden = !active || !items.length;
     fileToggle.setAttribute('aria-pressed', String(openCount > 0));
-    fileToggle.replaceChildren(icon('comment'), el('span', {}, String(openCount)));
+    fileToggle.replaceChildren(icon('comment'), el('span', {}, String(items.length)));
     setLabel(fileToggle, labels.file(openCount, items.length));
     const decorated = new Map();
     for (const [line, threads] of Map.groupBy(items, thread => thread.range.end)) {

@@ -82,6 +82,15 @@ test('review markers open separately without displacing the anchor or breaking c
   server.publish({ type: 'workspace-changed' });
   await page.waitForResponse(response => response.url().endsWith('/api/comments'));
   assert.equal(await draft.inputValue(), 'Draft stays');
+  await draft.dispatchEvent('compositionstart');
+  const composed = await draft.elementHandle();
+  server.publish({ type: 'workspace-changed' });
+  await page.waitForResponse(response => response.url().endsWith('/api/comments'));
+  await page.evaluate(() => new Promise(done => setTimeout(done, 50)));
+  assert.equal(await composed.evaluate(node => node.isConnected), true);
+  await draft.dispatchEvent('compositionend');
+  await page.locator('#free-question').press('Escape');
+  await page.locator('#selection-toolbar').waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: 'File threads · 1 of 5 expanded' }).click();
   await page.locator('.comment-lane').waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'File threads · 0 of 5 expanded' }).click();
@@ -101,7 +110,7 @@ test('review markers open separately without displacing the anchor or breaking c
 test('review picker, reply confirmation, resolve and reload preserve drafts', async t => {
   const { page, server } = await fixture(t, { review: true, revision: true, replyFailures: 1, focus: { path: mainPath },
     prefs: { lang: 'ja' } });
-  await page.getByRole('button', { name: /レビューコメント（未解決/ }).click();
+  await page.getByRole('button', { name: 'レビューコメント（8 件）' }).click();
   const picker = page.locator('#comment-picker');
   await picker.getByText('全体へのコメント').waitFor();
   assert.equal(await picker.getByText(/解決済み/).count(), 0);
@@ -109,7 +118,7 @@ test('review picker, reply confirmation, resolve and reload preserve drafts', as
   await picker.getByRole('button', { name: /8 行目.*解決済み/ }).waitFor();
   await picker.getByRole('button', { name: /古い差分/ }).click();
   await picker.getByText('This was on an earlier revision.').waitFor();
-  await picker.getByRole('button', { name: /^mona$/ }).click();
+  await picker.getByRole('button', { name: /^mona\s*The navigation/ }).click();
   const general = picker.locator('[data-thread="general"]');
   await general.getByRole('link', { name: 'GitHub で開く' }).waitFor();
   assert.equal(await general.getByRole('textbox').count(), 0);
@@ -133,7 +142,7 @@ test('review picker, reply confirmation, resolve and reload preserve drafts', as
   await thread.getByText('確認しました。').waitFor();
   assert.equal(await field.inputValue(), '');
   await thread.getByRole('button', { name: '解決する' }).click();
-  await thread.getByRole('button', { name: '再開する' }).waitFor();
+  await thread.getByRole('button', { name: '未解決に戻す' }).waitFor();
   assert.deepEqual(server.requests.resolves, [{ id: 'open', resolved: true }]);
 });
 

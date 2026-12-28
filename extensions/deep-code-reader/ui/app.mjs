@@ -771,7 +771,7 @@ document.addEventListener('keydown', event => {
   if (event.isComposing || event.keyCode === 229) return;
   const key = event.key.toLowerCase();
   if (key === 'escape') {
-    if (editable(event.target)) return;
+    if (event.target.closest?.('.comment-card textarea')) return;
     if (comments.close()) {
       event.preventDefault();
       return;
