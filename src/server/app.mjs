@@ -120,7 +120,7 @@ export class App {
   async #locateFocus(source, { path, startLine, endLine = startLine }) {
     const lines = range(startLine === undefined ? 1 : startLine, endLine === undefined ? 1 : endLine);
     const located = await source.locate(path, { allowAbsolute: true });
-    if (startLine === undefined && endLine === undefined && languageFor(located.path).id === 'markdown') {
+    if (startLine === undefined && endLine === undefined && (source.marks || languageFor(located.path).id === 'markdown')) {
       return { path: located.path };
     }
     return { path: located.path, ...lines };

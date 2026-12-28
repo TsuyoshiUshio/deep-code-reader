@@ -109,7 +109,7 @@ svg { flex: none; vertical-align: middle; }
 }
 .scope-summary:hover { background: var(--hover); }
 .scope-summary svg { width: 11px; height: 11px; color: var(--muted); }
-.scope-title, .scope-option-title, .scope-author, .scope-error-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scope-title, .scope-option-title, .scope-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scope-title { flex: 1; font-weight: 650; }
 .scope-count, .scope-author { color: var(--muted); white-space: nowrap; }
 .scope-options { flex: 1; min-height: 0; padding: 2px 5px; overflow: auto; outline-offset: -2px; }
@@ -123,7 +123,8 @@ svg { flex: none; vertical-align: middle; }
 .scope-option-title { flex: 1; }
 .scope-author { max-width: 36%; font-size: 10px; }
 .scope-status { display: flex; align-items: center; justify-content: space-between; gap: 3px; margin: 0 8px 5px; font-size: 11px; color: var(--muted); }
-.scope-status button { border-radius: 4px; color: var(--blue); padding: 2px 4px; }
+.scope-error-text { min-width: 0; overflow-wrap: anywhere; }
+.scope-status button { flex: none; border-radius: 4px; color: var(--blue); padding: 2px 4px; }
 .scope-status button:hover { background: var(--hover); }
 .filter {
   margin: 0 8px 8px; min-width: 0; display: flex; align-items: center; gap: 5px; padding: 0 6px;

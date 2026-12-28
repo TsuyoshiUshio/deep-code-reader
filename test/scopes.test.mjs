@@ -57,7 +57,7 @@ test('commit scope reads historical files, graph, selection and prompt inside a 
     { path: 'added.txt', status: 'added' }, { path: 'old.txt', status: 'deleted' },
     { path: 'to.txt', from: 'from.txt', status: 'renamed' }, { path: '日本 a.js', status: 'modified' },
   ] });
-  assert.equal(workspace.focus.path, '日本 a.js');
+  assert.deepEqual(workspace.focus, { path: '日本 a.js' });
   assert.deepEqual((await get('scopes?kind=commit')).map(({ sha, title, author }) => [sha, title, author]),
     [[head, 'Update', 'Reader Tester'], [base, 'Original', 'Reader Tester']]);
   const file = await get(`file?${new URLSearchParams({ path: '日本 a.js' })}`);
