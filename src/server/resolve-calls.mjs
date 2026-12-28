@@ -76,8 +76,10 @@ export function callResolver(files) {
       }
       return owner ? choose(local.filter((symbol) => symbol.node.kind === 'method' && symbol.classOwner === owner), 'resolved') : null;
     }
-    const acceptable = (symbol) => call.construct ? ['class', 'function'].includes(symbol.node.kind) :
+    const acceptable = (symbol) => call.kinds ? call.kinds.includes(symbol.node.kind) :
+      symbol.node.kind === 'type' ? false : call.construct ? ['class', 'function'].includes(symbol.node.kind) :
       call.member ? symbol.node.kind === 'method' : symbol.node.kind !== 'method';
+    const topLevel = (symbol) => call.kinds ? !scopeOf(symbol) : !symbol.owner;
     if (!call.member) {
       for (let scope = call.owner; scope; scope = scope.owner) {
         const scoped = local.filter((symbol) => scopeOf(symbol) === scope && acceptable(symbol));
@@ -87,7 +89,7 @@ export function callResolver(files) {
         const methods = local.filter((symbol) => symbol.classOwner === call.classOwner && symbol.node.kind === 'method');
         if (methods.length) return choose(methods, 'resolved');
       }
-      const global = local.filter((symbol) => !symbol.owner && acceptable(symbol));
+      const global = local.filter((symbol) => topLevel(symbol) && acceptable(symbol));
       if (global.length) return choose(global, 'resolved');
     }
     const bindings = imports.get(file.path).filter((entry) => call.member
@@ -102,14 +104,15 @@ export function callResolver(files) {
         : [remote];
       const found = names.flatMap((name) => byFile.get(binding.target.path).get(name) ?? []);
       for (const symbol of found) if (!symbol.owner && symbol.node.kind !== 'method' &&
-        (!call.construct || acceptable(symbol))) imported.add(symbol);
+        (call.construct || call.kinds ? acceptable(symbol) : symbol.node.kind !== 'type')) imported.add(symbol);
     }
     if (imported.size || bindings.some((binding) => !binding.wildcard)) return choose([...imported], 'resolved');
+    if (call.importedOnly) return null;
     // With no binding, an expression such as [].map() or make().run() has no usable receiver.
     if (call.member && (call.construct || !/^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(receiver ?? ''))) return null;
     const matches = byFamily.get(file.language.family).get(name) ?? [];
     return choose(matches.filter((symbol) => acceptable(symbol) &&
-      (call.member || !symbol.owner && !local.includes(symbol))), 'name-match');
+      (call.member || topLevel(symbol) && !local.includes(symbol))), 'name-match');
   };
 }
 

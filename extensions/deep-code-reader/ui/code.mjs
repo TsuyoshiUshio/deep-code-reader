@@ -65,7 +65,34 @@ function styleRules(table) {
   return sheet;
 }
 
-export function createCode({ get, toolbar, restoreAsk, select }) {
+function sourceNodes(tokens, highlighted, links = []) {
+  const nodes = [];
+  let column = 0;
+  let next = 0;
+  let anchor = null;
+  for (const [style, text] of tokens) {
+    for (let offset = 0; offset < text.length;) {
+      const link = links[next];
+      const inside = link && column >= link.start;
+      const length = Math.min(text.length - offset, link ? (inside ? link.end : link.start) - column : Infinity);
+      const piece = text.slice(offset, offset + length);
+      const node = style === 0 && !highlighted ? document.createTextNode(piece) : el('span', { class: `tok-${style}` }, piece);
+      if (inside) {
+        if (!anchor) nodes.push(anchor = el('span', { class: 'definition-link', role: 'link', tabindex: '-1' }));
+        anchor.append(node);
+      } else nodes.push(node);
+      offset += length;
+      column += length;
+      if (inside && column === link.end) {
+        next++;
+        anchor = null;
+      }
+    }
+  }
+  return nodes;
+}
+
+export function createCode({ get, toolbar, restoreAsk, select, follow }) {
   const scroll = el('div', { class: 'code-scroll', tabindex: '0', role: 'region', id: 'source-code' });
   const root = el('div', { class: 'code-stage' }, scroll, toolbar, restoreAsk);
   const body = el('div', { class: 'source' });
@@ -76,6 +103,10 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
   let painted = null;
   let keyboardLine = 1;
   let gesture = null;
+  let mounted = null;
+  let anchors = new Map();
+  let pendingLinks = null;
+  let landed = null;
   let frame = 0;
 
   function placeToolbar() {
@@ -136,6 +167,42 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
     schedule();
   }
 
+  function land(line, flash) {
+    line = Math.min(line, lines.length);
+    landed?.classList.remove('landed');
+    landed = lines[line - 1];
+    landed?.classList.add('landed');
+    jump(line, flash);
+    focusLine(line);
+  }
+
+  function link(links) {
+    if (gesture) {
+      pendingLinks = links;
+      return;
+    }
+    pendingLinks = null;
+    const byLine = Map.groupBy(links, ({ line }) => line);
+    anchors = new Map();
+    for (const [line, items] of byLine) {
+      const source = lines[line - 1]?.querySelector('.source-line');
+      if (!source) continue;
+      source.replaceChildren(...sourceNodes(mounted.lines[line - 1], mounted.highlighted, items));
+      source.querySelectorAll('.definition-link').forEach((anchor, i) => {
+        anchor.dataset.certainty = items[i].certainty;
+        anchors.set(anchor, items[i]);
+      });
+    }
+    labelLinks();
+  }
+
+  function labelLinks() {
+    const { t } = get();
+    for (const [anchor, { target, certainty }] of anchors) {
+      anchor.title = [t.definition(target.path, target.line), certainty === 'name-match' && t.nameMatch].filter(Boolean).join(' · ');
+    }
+  }
+
   function paint() {
     const { selection } = get();
     function toggle(n, on) {
@@ -165,6 +232,10 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
     lines = [];
     gutters = [];
     painted = null;
+    mounted = file;
+    anchors = new Map();
+    pendingLinks = null;
+    landed = null;
     keyboardLine = 1;
     const marks = new Map(), removals = new Map();
     for (const { kind, start, end } of file.marks ?? []) {
@@ -183,11 +254,10 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
           'aria-pressed': 'false', 'data-gutter': n }, String(n));
         const source = el('span', { class: 'source-line' });
         let width = 0;
-        for (const [style, text] of file.lines[j]) {
+        for (const [, text] of file.lines[j]) {
           for (const char of text) width += char === '\t' ? 4 - width % 4 : char.codePointAt(0) > 0x2fff ? 2 : 1;
-          if (style === 0 && !file.highlighted) source.append(document.createTextNode(text));
-          else source.append(el('span', { class: `tok-${style}` }, text));
         }
+        source.append(...sourceNodes(file.lines[j], file.highlighted));
         if (!width) source.append(el('br'));
         columns = Math.max(columns, width);
         const row = el('div', { class: 'code-row', 'data-line': n,
@@ -210,6 +280,7 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
   function translate() {
     const { t } = get();
     scroll.setAttribute('aria-label', t.source);
+    labelLinks();
     gutters.forEach((gutter, i) => {
       const { mark, removed } = lines[i].dataset;
       const boundaries = removed ? removed.split(' ').map(key => t.scope.removed[key]) : [];
@@ -246,14 +317,23 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
     if (gesture?.pointer !== event.pointerId) return;
     const kind = gesture.kind;
     gesture = null;
-    if (kind !== 'native') return;
-    const range = nativeLineRange(body);
-    if (range) select(range, range.start);
+    if (kind === 'native') {
+      const range = nativeLineRange(body);
+      if (range) select(range, range.start);
+    }
+    if (pendingLinks) link(pendingLinks);
   });
   document.addEventListener('pointercancel', event => {
-    if (gesture?.pointer === event.pointerId) gesture = null;
+    if (gesture?.pointer !== event.pointerId) return;
+    gesture = null;
+    if (pendingLinks) link(pendingLinks);
   });
   body.addEventListener('click', event => {
+    const target = anchors.get(event.target.closest('.definition-link'));
+    if (target) {
+      if (window.getSelection().isCollapsed) follow(target);
+      return;
+    }
     const gutter = event.target.closest('[data-gutter]');
     if (!gutter || event.detail !== 0) return;
     window.getSelection()?.removeAllRanges();
@@ -261,8 +341,24 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
     choose(event.shiftKey ? get().anchor ?? n : n, n);
   });
   body.addEventListener('keydown', event => {
+    if (event.altKey) return;
+    const target = anchors.get(event.target);
+    if (target && event.key === 'Enter') {
+      event.preventDefault();
+      follow(target);
+      return;
+    }
+    if (['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      const row = event.target.closest('.code-row');
+      const stops = [...row.querySelectorAll('.gutter, .definition-link')];
+      const stop = stops[stops.indexOf(event.target) + (event.key === 'ArrowRight' ? 1 : -1)];
+      if (!stop) return;
+      event.preventDefault();
+      stop.focus();
+      return;
+    }
     const gutter = event.target.closest('[data-gutter]');
-    if (!gutter || event.altKey || !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    if (!gutter || !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
     event.preventDefault();
     const line = Number(gutter.dataset.gutter);
     const next = Math.max(1, Math.min(lines.length, line + (event.key === 'ArrowDown' ? 1 : -1)));
@@ -270,5 +366,5 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
     focusLine(next);
     if (event.shiftKey) choose(get().anchor ?? line, next);
   });
-  return { root, scroll, mount, translate, paint, jump, focusLine, schedule };
+  return { root, scroll, mount, translate, paint, link, land, jump, focusLine, schedule };
 }

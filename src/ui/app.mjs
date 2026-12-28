@@ -14,7 +14,7 @@ const blank = phase => ({ phase, path: null, data: null, request: 0 });
 const treeStart = () => ({ active: null, expanded: new Map(), query: '', listing: 'changed' });
 const emptyHistory = () => ({ entries: [], cursor: -1 });
 const sameRange = (a, b) => a?.path === b?.path && a?.start === b?.start && a?.end === b?.end;
-const sameJump = (a, b) => a?.path === b.path && a.fragment === b.fragment && sameRange(a.range, b.range);
+const sameJump = (a, b) => a?.path === b.path && a.fragment === b.fragment && a.at === b.at && sameRange(a.range, b.range);
 const widthBound = (width, pinned = state.prefs.sidebarPinned) =>
   Math.max(156, Math.min(440, window.innerWidth - (pinned ? 244 : 68), Math.round(width)));
 const editable = target => target instanceof Element && target.closest('input, textarea, [contenteditable="true"]');
@@ -145,7 +145,7 @@ const selectionToolbar = el('section', { class: 'selection-toolbar', id: 'select
     copy, minimizeAsk, closeAsk),
   el('div', { class: 'presets' }, ...presetButtons),
   el('div', { class: 'free-row' }, free, send), actionStatus);
-const code = createCode({ get, toolbar: selectionToolbar, restoreAsk, select: setSelection });
+const code = createCode({ get, toolbar: selectionToolbar, restoreAsk, select: setSelection, follow: followLink });
 const preview = createPreview(openFile);
 const codePanel = el('div', { class: 'tabpanel', role: 'tabpanel', id: 'panel-code', 'aria-labelledby': 'tab-code' });
 const graphPanel = el('div', { class: 'tabpanel', role: 'tabpanel', id: 'panel-graph', 'aria-labelledby': 'tab-graph', hidden: true });
@@ -296,6 +296,7 @@ function introductoryView() {
   const tips = el('div', { class: 'empty-tips' },
     button(t.tipFile, 'search', () => toggleSidebar(true, true), { className: 'tip-search' }),
     el('div', {}, icon('lines'), t.tipSelect),
+    el('div', {}, icon('code'), t.tipDefinition),
     el('div', {}, icon('graph'), t.tipGraph));
   const readme = path => /^readme(?:\..+)?$/i.test(path);
   const suggested = changes?.find(({ path }) => readme(path))?.path ?? changes?.[0]?.path ?? workspace.data.files.find(readme);
@@ -318,7 +319,7 @@ function renderCode() {
   }
   if (file.phase === 'loading') codePanel.replaceChildren(emptyView(t.loading, '', { glyph: 'code' }));
   else if (file.phase === 'error') codePanel.replaceChildren(emptyView(t.loadFailed, '', { actions: [
-    button(t.retry, null, () => openFile(file.path, file.jump, { record: false, fragment: file.fragment }), { className: 'primary' }),
+    button(t.retry, null, () => openFile(file.path, file.jump, { record: false, fragment: file.fragment, at: file.at }), { className: 'primary' }),
   ] }));
   else if (!view) codePanel.replaceChildren(introductoryView());
   else if (view.kind === 'binary') codePanel.replaceChildren(emptyView(t.binary, t.binaryBody));
@@ -415,7 +416,14 @@ function moveHistory(delta) {
   const entry = history.entries[next];
   if (!entry) return;
   update({ history: { ...history, cursor: next } });
-  openFile(entry.path, entry.range, { record: false, flash: Boolean(entry.range), fragment: entry.fragment });
+  openFile(entry.path, entry.range, { record: false, flash: Boolean(entry.range || entry.at), fragment: entry.fragment, at: entry.at });
+}
+
+function followLink({ line, target }) {
+  const { entries, cursor } = state.history;
+  const departure = { path: state.file.path, range: null, at: line };
+  update({ history: { entries: [...entries.slice(0, cursor), departure], cursor: Math.max(0, cursor) } });
+  openFile(target.path, null, { at: target.line, flash: true });
 }
 
 function selectRange(range, path, lineCount) {
@@ -425,13 +433,13 @@ function selectRange(range, path, lineCount) {
   return { path, start, end };
 }
 
-async function openFile(path, range = null, { record = true, flash = false, refresh = false, fragment, focusTab = false } = {}) {
+async function openFile(path, range = null, { record = true, flash = false, refresh = false, fragment, at, focusTab = false } = {}) {
   const old = state.file;
   const request = old.request + 1;
   if (!refresh) window.getSelection()?.removeAllRanges();
   if (record) {
     const { entries, cursor } = state.history;
-    const entry = { path, range, fragment };
+    const entry = { path, range, fragment, at };
     if (!sameJump(entries[cursor], entry)) {
       const next = [...entries.slice(0, cursor + 1), entry];
       update({ history: { entries: next, cursor: next.length - 1 } });
@@ -440,7 +448,7 @@ async function openFile(path, range = null, { record = true, flash = false, refr
   const existing = old.path === path && old.phase === 'ready' ? old.data : null;
   const needsFetch = refresh || !existing;
   const desired = refresh ? (existing ? state.selection : old.jump) : range;
-  if (refresh) fragment = old.fragment;
+  if (refresh) ({ fragment, at } = old);
   if (!refresh && (focusTab || state.tab !== 'code')) {
     update({ tab: 'code' });
     tabs.code.focus({ preventScroll: true });
@@ -448,7 +456,7 @@ async function openFile(path, range = null, { record = true, flash = false, refr
   }
   if (needsFetch) {
     update({
-      file: { phase: refresh && existing ? 'ready' : 'loading', data: refresh ? existing : null, path, request, jump: desired, fragment },
+      file: { phase: refresh && existing ? 'ready' : 'loading', data: refresh ? existing : null, path, request, jump: desired, fragment, at },
       graph: { ...blank('empty'), request: state.graph.request + 1 },
     });
     if (!refresh) setSelection(null);
@@ -467,10 +475,10 @@ async function openFile(path, range = null, { record = true, flash = false, refr
     let tab = state.tab;
     if (view.preview == null && tab === 'preview') tab = 'code';
     else if (!existing || !refresh) {
-      if (desired) tab = 'code';
+      if (desired || at) tab = 'code';
       else if (view.preview != null && tab === 'code' && !view.marks?.length && !view.deleted) tab = 'preview';
     }
-    update({ file: { phase: 'ready', path, data: view, request: needsFetch ? request : old.request, jump: desired, fragment }, tab });
+    update({ file: { phase: 'ready', path, data: view, request: needsFetch ? request : old.request, jump: desired, fragment, at }, tab });
     renderNavigation();
     renderTabs();
     renderCode();
@@ -483,18 +491,20 @@ async function openFile(path, range = null, { record = true, flash = false, refr
       code.scroll.scrollLeft = left;
       preview.panel.scrollTop = previewTop;
     } else if (state.selection) code.jump(state.selection.start, flash);
+    else if (at) code.land(at, flash);
     else if (fragment && tab === 'preview') preview.jump(fragment);
     else if (tab === 'code' && view.marks?.length) {
       code.scroll.scrollTop = 0;
       changeNav.first();
     }
+    if (needsFetch && view.kind === 'code' && view.hasCallGraph) loadLinks(view);
     if (state.tab === 'graph') {
       if (view.kind === 'code' && view.hasCallGraph) loadGraph();
       else renderGraph();
     }
   } catch {
     if (state.file.request !== request || state.file.path !== path) return;
-    update({ file: { phase: 'error', path, data: null, request, jump: desired, fragment },
+    update({ file: { phase: 'error', path, data: null, request, jump: desired, fragment, at },
       tab: state.tab === 'preview' ? 'code' : state.tab });
     setSelection(null);
     renderTabs();
@@ -502,6 +512,11 @@ async function openFile(path, range = null, { record = true, flash = false, refr
     renderNavigation();
     if (state.tab === 'graph') renderGraph();
   }
+}
+
+async function loadLinks(view) {
+  const links = await api(`links?${new URLSearchParams({ path: view.path })}`).catch(() => []);
+  if (state.file.data === view) code.link(links);
 }
 
 async function loadGraph() {
