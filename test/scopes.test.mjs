@@ -143,7 +143,10 @@ test('Azure DevOps tracks the selected iteration and does not send stale or unco
         { id: 4, comments: [{ id: 1, commentType: 'system' }] },
       ] });
       if (opts.method === 'POST') return Response.json({}, { status: 500 });
-      if (opts.method === 'PATCH') return Response.json({ id: 2, status: 'active' });
+      if (opts.method === 'PATCH') {
+        assert.equal((await post('scope', { kind: 'pr', number: 42 })).status, 200);
+        return Response.json({ id: 2, status: 'active' });
+      }
       return Response.json({ title: 'Review', lastMergeSourceCommit: { commitId: head }, lastMergeTargetCommit: { commitId: base } });
     },
   });
@@ -174,6 +177,7 @@ test('Azure DevOps tracks the selected iteration and does not send stale or unco
   const text = '@reader\nこの行を確認しました。';
   assert.equal((await post('comments/reply', { id: right.id, text })).status, 502);
   assert.equal((await post('comments/resolve', { id: left.id, resolved: false })).status, 200);
+  await get();
   let unblock;
   blockCredential = new Promise(resolve => { unblock = resolve; });
   const stale = post('comments/reply', { id: right.id, text });

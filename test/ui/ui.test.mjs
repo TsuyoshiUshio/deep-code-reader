@@ -82,13 +82,17 @@ test('review markers open separately without displacing the anchor or breaking c
   server.publish({ type: 'workspace-changed' });
   await page.waitForResponse(response => response.url().endsWith('/api/comments'));
   assert.equal(await draft.inputValue(), 'Draft stays');
-  await draft.dispatchEvent('compositionstart');
   const composed = await draft.elementHandle();
+  await draft.dispatchEvent('compositionstart');
+  await draft.dispatchEvent('compositionend');
+  assert.equal(await composed.evaluate(node => node.isConnected), true);
+  await draft.dispatchEvent('compositionstart');
   server.publish({ type: 'workspace-changed' });
   await page.waitForResponse(response => response.url().endsWith('/api/comments'));
   await page.evaluate(() => new Promise(done => setTimeout(done, 50)));
   assert.equal(await composed.evaluate(node => node.isConnected), true);
   await draft.dispatchEvent('compositionend');
+  assert.equal(await composed.evaluate(node => node.isConnected), false);
   await page.locator('#free-question').press('Escape');
   await page.locator('#selection-toolbar').waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: 'File threads · 1 of 5 expanded' }).click();

@@ -13,7 +13,7 @@ const fresh = key => ({
 export function createComments({ get, api, code, openFile, canWrite }) {
   let state = fresh(null);
   let composing = null;
-  let heldAnchor;
+  let held = null;
   const top = button('', null, () => toggle(!state.visible), {
     className: 'comment-control review-comments', id: 'review-comments', hidden: true, 'aria-controls': 'comment-picker',
   });
@@ -29,6 +29,7 @@ export function createComments({ get, api, code, openFile, canWrite }) {
     if (key !== state.key) {
       state = fresh(key);
       composing = null;
+      held = null;
     }
     if (key && !state.loading && !state.error) load();
     else render();
@@ -147,8 +148,10 @@ export function createComments({ get, api, code, openFile, canWrite }) {
       field.addEventListener('compositionend', () => {
         composing = null;
         state.drafts.set(id, field.value);
-        render(heldAnchor);
-        heldAnchor = undefined;
+        if (!held) return;
+        const { anchor } = held;
+        held = null;
+        render(anchor);
       });
       field.addEventListener('keydown', event => {
         if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.isComposing || event.keyCode === 229) return;
@@ -206,7 +209,10 @@ export function createComments({ get, api, code, openFile, canWrite }) {
   }
 
   function renderPicker() {
-    if (composing?.isConnected) return;
+    if (composing?.isConnected) {
+      held ??= {};
+      return;
+    }
     const labels = strings();
     top.setAttribute('aria-expanded', String(state.visible));
     picker.hidden = !state.visible;
@@ -245,7 +251,7 @@ export function createComments({ get, api, code, openFile, canWrite }) {
 
   function render(anchor) {
     if (composing?.isConnected) {
-      heldAnchor = anchor;
+      held = { anchor };
       return;
     }
     const labels = strings();

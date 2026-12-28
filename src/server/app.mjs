@@ -203,7 +203,6 @@ export class App {
       if (['gh_missing', 'gh_auth', 'azdo_auth'].includes(error.code)) throw error;
       throw commentFailed();
     }
-    assertCurrent();
     return { ok: true };
   }
 
