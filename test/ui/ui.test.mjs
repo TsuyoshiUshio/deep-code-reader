@@ -41,6 +41,120 @@ async function point(locator) {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
+test('review markers open separately without displacing the anchor or breaking code actions', async t => {
+  const { page, context, server } = await fixture(t, { review: true, revision: true,
+    focus: { path: mainPath }, prefs: { askMinimized: false } });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const marker = page.getByRole('button', { name: '2 threads on line 5' });
+  await marker.waitFor();
+  assert.equal(await page.locator('.comment-lane').count(), 0);
+  const before = await row(page, 5).boundingBox();
+  await marker.click();
+  assert.equal(await page.locator('.comment-lane article').count(), 2);
+  assert.equal((await row(page, 5).boundingBox()).y, before.y);
+  await page.getByRole('button', { name: 'Collapse thread by reviewer' }).click();
+  assert.equal(await page.locator('.comment-lane article').count(), 1);
+  assert.equal(await page.getByText('Move the lookup after initialization.').count(), 0);
+  const start = await point(gutter(page, 6));
+  const end = await point(gutter(page, 9));
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 4 });
+  await page.mouse.up();
+  await reference(page).filter({ hasText: 'session.mjs:6-9' }).waitFor();
+  const toolbar = await page.locator('#selection-toolbar').boundingBox();
+  const lane = await page.locator('.comment-lane').boundingBox();
+  assert.ok(toolbar.y >= lane.y + lane.height || toolbar.y + toolbar.height <= lane.y);
+  await page.getByRole('button', { name: 'Copy for chat' }).click();
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /session\.mjs:6-9/);
+  const literal = await page.evaluate(() => {
+    const text = line => document.querySelector(`[data-line="${line}"] .source-line`);
+    const selection = getSelection();
+    selection.setBaseAndExtent(text(4), 0, text(6), text(6).childNodes.length);
+    return [4, 5, 6].map(line => text(line).textContent).join('\n');
+  });
+  await page.keyboard.press('Control+c');
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), literal);
+  const draft = page.getByRole('textbox', { name: 'Write a reply…' });
+  await draft.press('Escape');
+  await reference(page).filter({ hasText: 'session.mjs:6-9' }).waitFor();
+  await draft.fill('Draft stays');
+  server.publish({ type: 'workspace-changed' });
+  await page.waitForResponse(response => response.url().endsWith('/api/comments'));
+  assert.equal(await draft.inputValue(), 'Draft stays');
+  await page.getByRole('button', { name: 'File threads · 1 of 5 expanded' }).click();
+  await page.locator('.comment-lane').waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'File threads · 0 of 5 expanded' }).click();
+  assert.equal(await page.locator('.comment-lane article').count(), 5);
+  assert.equal(await page.locator('.comment-body script, .comment-body [onerror]').count(), 0);
+  await page.getByRole('button', { name: 'File threads · 5 of 5 expanded' }).click();
+  await marker.click();
+  assert.equal(await page.locator('[data-thread="open"] textarea').inputValue(), 'Draft stays');
+  await page.keyboard.press('Alt+ArrowDown');
+  await matching(page, '.change-nav span', '2/3');
+  await page.keyboard.press('Alt+ArrowDown');
+  await matching(page, '.change-nav span', '3/3');
+  const target = await row(page, 38).boundingBox();
+  assert.ok(target.y > 0 && target.y < 710);
+});
+
+test('review picker, reply confirmation, resolve and reload preserve drafts', async t => {
+  const { page, server } = await fixture(t, { review: true, revision: true, replyFailures: 1, focus: { path: mainPath },
+    prefs: { lang: 'ja' } });
+  await page.getByRole('button', { name: /レビューコメント（未解決/ }).click();
+  const picker = page.locator('#comment-picker');
+  await picker.getByText('全体へのコメント').waitFor();
+  assert.equal(await picker.getByText(/解決済み/).count(), 0);
+  await picker.getByRole('button', { name: 'すべて表示' }).click();
+  await picker.getByRole('button', { name: /8 行目.*解決済み/ }).waitFor();
+  await picker.getByRole('button', { name: /古い差分/ }).click();
+  await picker.getByText('This was on an earlier revision.').waitFor();
+  await picker.getByRole('button', { name: /^mona$/ }).click();
+  const general = picker.locator('[data-thread="general"]');
+  await general.getByRole('link', { name: 'GitHub で開く' }).waitFor();
+  assert.equal(await general.getByRole('textbox').count(), 0);
+  await picker.getByRole('button', { name: /octocat.*5 行目/ }).click();
+  await picker.waitFor({ state: 'hidden' });
+  const thread = page.locator('.comment-lane [data-thread="open"]');
+  const field = thread.getByRole('textbox', { name: '返信を書く…' });
+  const text = '@reader\n確認しました。';
+  await field.fill(text);
+  await field.dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
+  assert.deepEqual(server.requests.replies, []);
+  await field.press('Control+Enter');
+  await thread.getByRole('status').getByText(/更新を確認できません/).waitFor();
+  assert.equal(await field.inputValue(), text);
+  assert.deepEqual(server.requests.replies, [{ id: 'open', text }]);
+  await choose(page, 'history.mjs');
+  await page.locator('.breadcrumb strong').getByText('history.mjs').waitFor();
+  await choose(page, 'session.mjs');
+  assert.equal(await field.inputValue(), text);
+  await thread.getByRole('button', { name: '返信', exact: true }).click();
+  await thread.getByText('確認しました。').waitFor();
+  assert.equal(await field.inputValue(), '');
+  await thread.getByRole('button', { name: '解決する' }).click();
+  await thread.getByRole('button', { name: '再開する' }).waitFor();
+  assert.deepEqual(server.requests.resolves, [{ id: 'open', resolved: true }]);
+});
+
+test('comment load failure is recoverable and All never requests review data', async t => {
+  const { page, server } = await fixture(t, { review: true, commentFailures: 1 });
+  assert.equal(await page.locator('#review-comments').isVisible(), false);
+  assert.deepEqual(server.requests.comments, []);
+  await page.keyboard.press('Control+b');
+  await page.getByRole('button', { name: 'PR', exact: true }).click();
+  await page.getByRole('option', { name: /Improve session navigation/ }).click();
+  await page.keyboard.press('Escape');
+  const toggle = page.getByRole('button', { name: 'Could not load review comments' });
+  await toggle.waitFor();
+  await gutter(page, 6).click();
+  await reference(page).filter({ hasText: 'session.mjs:6' }).waitFor();
+  await toggle.click();
+  await page.locator('#comment-picker').getByRole('button', { name: 'Retry' }).click();
+  await page.getByRole('button', { name: '2 threads on line 5' }).waitFor();
+  assert.ok(server.requests.comments.every(kind => kind === 'pr'));
+});
+
 test('PR keeps the revision when the file listing changes and closes back to the working tree', async t => {
   const { page, server } = await fixture(t, { clearFailures: 1, prefs: { sidebarPinned: true, askMinimized: true } });
   await page.keyboard.press('Control+b');
