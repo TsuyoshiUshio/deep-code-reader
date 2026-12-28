@@ -138,13 +138,12 @@ test('review picker, reply confirmation, resolve and reload preserve drafts', as
 });
 
 test('comment load failure is recoverable and All never requests review data', async t => {
-  const { page, server } = await fixture(t, { review: true, commentFailures: 1 });
+  const { page, server } = await fixture(t, { review: true, commentFailures: 1, prefs: { sidebarPinned: true } });
   assert.equal(await page.locator('#review-comments').isVisible(), false);
   assert.deepEqual(server.requests.comments, []);
   await page.keyboard.press('Control+b');
   await page.getByRole('button', { name: 'PR', exact: true }).click();
   await page.getByRole('option', { name: /Improve session navigation/ }).click();
-  await page.keyboard.press('Escape');
   const toggle = page.getByRole('button', { name: 'Could not load review comments' });
   await toggle.waitFor();
   await gutter(page, 6).click();
