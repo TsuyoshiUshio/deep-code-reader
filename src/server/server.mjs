@@ -9,7 +9,7 @@ import { locateFile, ReaderError } from './workspace.mjs';
 
 const bodyLimit = 64 * 1024;
 const statuses = { bad_request: 400, outside_workspace: 403, not_found: 404, send_failed: 502, internal: 500,
-  not_git: 400, gh_missing: 503, gh_auth: 401, gh_no_access: 403, revision_missing: 404 };
+  not_git: 400, gh_missing: 503, gh_auth: 401, gh_no_access: 403, azdo_auth: 401, azdo_no_access: 403, revision_missing: 404 };
 const bad = (message) => new ReaderError('bad_request', message);
 const missing = () => new ReaderError('not_found', 'The endpoint or asset was not found.');
 const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'";
@@ -57,8 +57,8 @@ async function serveStatic(route, res) {
   res.end(data);
 }
 
-export async function startServer({ root, scope, focus, send, port = 0, gitHub }) {
-  const app = new App(send, gitHub);
+export async function startServer({ root, scope, focus, send, port = 0, pulls }) {
+  const app = new App(send, pulls);
   try {
     await app.setWorkspace(root, scope ? undefined : focus);
     if (scope) {

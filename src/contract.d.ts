@@ -6,7 +6,7 @@
  */
 export type Lang = "ja" | "en";
 export type ErrorCode = "not_found" | "outside_workspace" | "bad_request" | "send_failed" | "internal"
-  | "not_git" | "gh_missing" | "gh_auth" | "gh_no_access" | "revision_missing";
+  | "not_git" | "gh_missing" | "gh_auth" | "gh_no_access" | "azdo_auth" | "azdo_no_access" | "revision_missing";
 
 export interface LineRange { start: number; end: number }
 export interface Selection extends LineRange { path: string }

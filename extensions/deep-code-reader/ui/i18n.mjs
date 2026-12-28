@@ -16,6 +16,8 @@ export const strings = {
       errors: {
         not_git: 'Not a Git repository', gh_missing: 'GitHub CLI not installed', gh_auth: 'Sign in with GitHub CLI',
         gh_no_access: 'GitHub CLI could not read this. Check the account in gh auth status and your connection', revision_missing: 'Revision not available',
+        azdo_auth: 'Sign in to Azure DevOps by running git fetch in a terminal',
+        azdo_no_access: 'Azure DevOps could not be read. Check your access to the repository and your connection',
         bad_request: 'Invalid PR number or SHA', internal: 'Could not load revisions',
       },
     },
@@ -67,6 +69,8 @@ export const strings = {
       errors: {
         not_git: 'Git リポジトリではありません', gh_missing: 'GitHub CLI が必要です', gh_auth: 'GitHub CLI でログインしてください',
         gh_no_access: 'GitHub CLI で読めませんでした。gh auth status のアカウントと接続を確認してください', revision_missing: 'リビジョンを取得できません',
+        azdo_auth: 'Azure DevOps にサインインしてください。ターミナルで git fetch を実行するとサインインできます',
+        azdo_no_access: 'Azure DevOps を読めませんでした。リポジトリへのアクセス権と接続を確認してください',
         bad_request: 'PR 番号または SHA が無効です', internal: 'リビジョンの読み込みに失敗しました',
       },
     },

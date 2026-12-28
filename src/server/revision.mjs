@@ -14,8 +14,8 @@ export function agentScope(input = {}) {
     : input.commit !== undefined ? { kind: 'commit', sha: input.commit } : { kind: 'all' };
 }
 
-export async function scopes(root, kind, github) {
-  if (kind === 'pr') return github.list(root);
+export async function scopes(root, kind, pulls) {
+  if (kind === 'pr') return pulls.list(root);
   if (kind !== 'commit') throw new ReaderError('bad_request', 'Choose a pull request or commit.');
   if (!await commitOid(root, 'HEAD')) return [];
   const rows = (await git(root, ['log', '-50', '-z', '--no-show-signature', '--format=%H%x00%s%x00%an%x00%aI', 'HEAD', '--'])).split('\0');
@@ -98,10 +98,10 @@ function revisionSource(root, objects, deleted, changes) {
   };
 }
 
-export async function resolveRevision(root, scope, github) {
+export async function resolveRevision(root, scope, pulls) {
   let view;
   if (scope.kind === 'pr' && Number.isSafeInteger(scope.number) && scope.number > 0) {
-    view = await github.resolve(root, scope.number);
+    view = await pulls.resolve(root, scope.number);
   } else if (scope.kind === 'commit' && validSha(scope.sha)) {
     const head = await commitOid(root, scope.sha);
     if (!head?.startsWith(scope.sha.toLowerCase())) throw revisionMissing();

@@ -28,7 +28,7 @@ With no revision selected, questions use the saved file on disk. When a PR or co
 
 ## Browse a PR or commit
 
-In a Git workspace, choose **PR** or **Commit** above the file filter. Filter the list or type a PR number or commit SHA and press Enter. PR browsing requires a signed-in [GitHub CLI](https://cli.github.com/) with access to the repository. The reader fetches missing PR objects without checking out the PR or changing refs, the index, or the working tree.
+In a Git workspace, choose **PR** or **Commit** above the file filter. Filter the list or type a PR number or commit SHA and press Enter. For GitHub, sign in to the [GitHub CLI](https://cli.github.com/) with an account that can access the repository. Azure DevOps uses your clone's Git credentials and needs no extra tool. An SSH clone needs an HTTPS Git credential for the same Azure DevOps organization. The reader fetches missing PR objects without checking out the PR or changing refs, the index, or the working tree.
 
 The tree starts with changed files. Select **All** to browse every file in the same revision without losing your place. Select **PR** or **Commit** again to return to changed files. **A**, **M**, **D**, and **R** mean added, modified, deleted, and renamed. A dot marks a collapsed folder that contains changes. Deleted files show their previous contents.
 
