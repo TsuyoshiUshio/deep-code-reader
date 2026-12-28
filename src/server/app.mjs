@@ -6,7 +6,7 @@ import { languageFor } from './languages.mjs';
 import { buildPrompt } from './ask.mjs';
 import { fileCap, ignoredWatchPath, listWorkspace, ReaderError, workspaceRoot } from './workspace.mjs';
 import { diskSource } from './source.mjs';
-import { github } from './github.mjs';
+import { pullRequests } from './pulls.mjs';
 import { resolveRevision, scopes } from './revision.mjs';
 
 const imageTypes = new Map(Object.entries({
@@ -40,7 +40,7 @@ export class App {
   #request = 0;
   #listeners = new Set();
 
-  constructor(send, gitHub = github()) { this.send = send; this.gitHub = gitHub; }
+  constructor(send, pulls = pullRequests()) { this.send = send; this.pulls = pulls; }
 
   async setWorkspace(input, focusInput) {
     const request = ++this.#request;
@@ -81,7 +81,7 @@ export class App {
   async scopes(kind) {
     const state = this.#state;
     this.#requireGit(state);
-    return scopes(state.root, kind, this.gitHub);
+    return scopes(state.root, kind, this.pulls);
   }
 
   async setScope(scope) {
@@ -96,7 +96,7 @@ export class App {
       state.source = diskSource(root, () => this.#listing(state));
     } else {
       this.#requireGit(current);
-      Object.assign(state, await resolveRevision(root, scope ?? {}, this.gitHub));
+      Object.assign(state, await resolveRevision(root, scope ?? {}, this.pulls));
       state.changes = new Map(state.view.changes.map((change) => [change.path, change]));
       const unchanged = (await state.source.list()).filter(path => !state.changes.has(path)).sort();
       const remaining = Math.max(0, fileCap - state.changes.size);

@@ -3,8 +3,10 @@ import { readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { App } from '../src/server/app.mjs';
-import { git } from '../src/server/git.mjs';
+import { azdo, azureRepo } from '../src/server/azdo.mjs';
+import { commitOid, git } from '../src/server/git.mjs';
 import { github } from '../src/server/github.mjs';
+import { pullRequests } from '../src/server/pulls.mjs';
 import { agentScope } from '../src/server/revision.mjs';
 import { startServer } from '../src/server/server.mjs';
 import { fileCap } from '../src/server/workspace.mjs';
@@ -147,7 +149,7 @@ test('revision listing caps unchanged files without dropping late changes or del
   assert.deepEqual(files.slice(-3), ['a19997.txt', 'z-added.txt', 'z-deleted.txt']);
 });
 
-test('PR fetch resolves the merge base without writing refs, index, FETCH_HEAD or worktree', async (t) => {
+async function pullFixture(t, headRef) {
   const origin = await repo(t, { 'f.txt': 'first\n' });
   const base = await commit(origin, 'Initial');
   const remote = await fixture(t);
@@ -156,7 +158,7 @@ test('PR fetch resolves the merge base without writing refs, index, FETCH_HEAD o
   await git(origin, ['clone', remote, checkout]);
   await put(origin, 'f.txt', 'only in PR\n');
   const head = await commit(origin, 'Head');
-  await git(origin, ['push', remote, `${head}:refs/pull/23/head`]);
+  await git(origin, ['push', remote, `${head}:${headRef}`]);
   await git(origin, ['reset', '--hard', base]);
   await put(origin, 'base.txt', 'new base');
   const baseRefOid = await commit(origin, 'Advance base');
@@ -165,6 +167,11 @@ test('PR fetch resolves the merge base without writing refs, index, FETCH_HEAD o
     await git(checkout, ['status', '--porcelain=v1']), await git(checkout, ['show-ref', '--head']),
     await readFile(path.join(checkout, '.git/index')), await readFile(path.join(checkout, 'f.txt')),
   ];
+  return { base, baseRefOid, head, remote, checkout, state };
+}
+
+test('GitHub PR fetch resolves the merge base without changing the checkout', async (t) => {
+  const { base, baseRefOid, head, remote, checkout, state } = await pullFixture(t, 'refs/pull/23/head');
   const before = await state();
   const title = 'Feature "\nexample';
   const gh = github({ remote: () => remote, gh: async (_root, args) => JSON.stringify(args[1] === 'list' ? [
@@ -187,4 +194,116 @@ test('PR fetch resolves the merge base without writing refs, index, FETCH_HEAD o
   await app.setScope(scope);
   assert.deepEqual(await state(), before);
   await assert.rejects(readFile(path.join(checkout, '.git/FETCH_HEAD')), { code: 'ENOENT' });
+});
+
+test('Azure DevOps clone URLs normalize to an HTTPS repository', () => {
+  const modern = { base: 'https://dev.azure.com/org', project: 'My Project', repo: 'Reader%20Tools' };
+  const legacy = { ...modern, base: 'https://org.visualstudio.com' };
+  for (const [url, expected] of [
+    ['https://person@DEV.Azure.com/org/My%20Project/_git/_full/Reader%2520Tools/', modern],
+    ['https://dev.azure.com/org/_git/Reader', { ...modern, project: 'Reader', repo: 'Reader' }],
+    ['https://person@ORG.VisualStudio.com/DefaultCollection/My%20Project/_git/_optimized/Reader%2520Tools', legacy],
+    ['https://org.visualstudio.com/DefaultCollection/_git/Reader', { ...legacy, project: 'Reader', repo: 'Reader' }],
+    ['https://org.visualstudio.com/My%20Project/_git/Reader%2520Tools', legacy],
+    ['git@SSH.dev.azure.com:v3/org/My%20Project/Reader%2520Tools/', modern],
+    ['org@vs-ssh.visualstudio.com:v3/org/My%20Project/Reader%2520Tools', modern],
+    ['ssh://git@ssh.dev.azure.com/v3/org/My%20Project/Reader%2520Tools', modern],
+    ['ssh://org@vs-ssh.visualstudio.com/v3/org/My%20Project/Reader%2520Tools', modern],
+    ...[
+      'https://dev.azure.com.evil.test/org/project/_git/repo',
+      'https://org.visualstudio.com.evil.test/project/_git/repo',
+      'http://dev.azure.com/org/project/_git/repo',
+      'ssh://git@ssh.dev.azure.com.evil.test/v3/org/project/repo',
+      'https://dev.azure.com/org/./_git/repo',
+      'https://dev.azure.com/org/project/_git/%2e%2E',
+      'https://dev.azure.com/org/project/_git/repo%2Fother',
+      'https://dev.azure.com/org/project/_git/repo%0Apassword=other',
+      'https://dev.azure.com/org/project/_git/repo\n',
+      'https://dev.azure.com/org/project/_git/repo%FF',
+    ].map((url) => [url, null]),
+  ]) assert.deepEqual(azureRepo(url), expected, url);
+});
+
+const azureClone = 'https://dev.azure.com/org/My%20Project/_git/Reader%20Tools';
+const fakeCredential = async () => 'username=reader\r\npassword=mock=token\r\n\r\n';
+
+test('Azure DevOps lists PRs and opens a change without writing refs, index, FETCH_HEAD or worktree', async (t) => {
+  const sourceRef = 'refs/heads/deleted-source';
+  const { base, baseRefOid, head, remote, checkout, state } = await pullFixture(t, sourceRef);
+  await git(remote, ['--git-dir=.', 'config', 'uploadpack.allowAnySHA1InWant', 'true']);
+  await git(remote, ['--git-dir=.', 'update-ref', '-d', sourceRef]);
+  await git(checkout, ['remote', 'set-url', 'origin', azureClone]);
+  const before = await state();
+  const title = 'Feature';
+  const row = (pullRequestId, creationDate, sourceRefName, extra) =>
+    ({ pullRequestId, creationDate, sourceRefName, title, createdBy: { displayName: 'Reader' }, ...extra });
+  const provider = azdo({
+    credential: async (_root, url) => {
+      assert.equal(url, azureClone);
+      return fakeCredential();
+    },
+    remote: () => remote,
+    fetch: async (input, { headers, redirect }) => {
+      const url = new URL(input);
+      const path = '/org/My%20Project/_apis/git/repositories/Reader%20Tools/pullrequests';
+      assert.equal(url.origin, 'https://dev.azure.com');
+      assert.equal(headers.Authorization, `Basic ${Buffer.from('reader:mock=token').toString('base64')}`);
+      assert.equal(redirect, 'manual');
+      if (url.pathname === `${path}/23`) {
+        return Response.json({ title, lastMergeSourceCommit: { commitId: head }, lastMergeTargetCommit: { commitId: baseRefOid } });
+      }
+      assert.equal(url.pathname, path);
+      assert.equal(url.searchParams.get('searchCriteria.status'), 'active');
+      return Response.json({ value: [
+        row(24, '2026-01-02', 'refs/heads/elsewhere'),
+        row(23, '2026-01-01', 'refs/heads/main'),
+        row(25, '2026-01-03', 'refs/heads/main', { forkSource: {} }),
+      ] });
+    },
+  });
+  const app = new App(() => {}, pullRequests({ azdo: provider }));
+  t.after(() => app.close());
+  await app.setWorkspace(checkout);
+  assert.deepEqual(await app.scopes('pr'), [[23, '2026-01-01'], [25, '2026-01-03'], [24, '2026-01-02']]
+    .map(([number, date]) => ({ kind: 'pr', number, title, author: 'Reader', date })));
+  assert.equal(await commitOid(checkout, head), null);
+  assert.equal(await commitOid(checkout, baseRefOid), null);
+  const { view } = await app.setScope(agentScope({ pr: 23 }));
+  assert.deepEqual(view, { kind: 'pr', number: 23, title, base, head, changes: [{ path: 'f.txt', status: 'modified' }] });
+  assert.equal(text(await app.file('f.txt')), 'only in PR\n');
+  assert.deepEqual(await state(), before);
+  await assert.rejects(readFile(path.join(checkout, '.git/FETCH_HEAD')), { code: 'ENOENT' });
+});
+
+test('Azure DevOps sign-in redirects and inaccessible PRs appear as distinct HTTP errors', async (t) => {
+  const root = await repo(t, {});
+  await git(root, ['remote', 'add', 'origin', azureClone]);
+  const provider = azdo({ credential: fakeCredential, fetch: async (url) =>
+    url.includes('/pullrequests?') ? Response.redirect('https://example.test/sign-in') : new Response(null, { status: 404 }) });
+  const server = await startServer({ root, send: () => {}, pulls: pullRequests({ azdo: provider }) });
+  t.after(() => server.close());
+  const list = await fetch(`${server.url}api/scopes?kind=pr`);
+  assert.equal(list.status, 401);
+  assert.equal((await list.json()).error.code, 'azdo_auth');
+  const resolve = await fetch(`${server.url}api/scope`, { method: 'POST',
+    headers: { 'content-type': 'application/json' }, body: JSON.stringify(agentScope({ pr: 23 })) });
+  assert.equal(resolve.status, 403);
+  assert.equal((await resolve.json()).error.code, 'azdo_no_access');
+});
+
+test('PR routing uses origin before other remotes and falls back to the first remote', async (t) => {
+  const root = await repo(t, {});
+  const provider = (name) => ({ list: () => name, resolve: () => name });
+  const pulls = pullRequests({ github: provider('github'), azdo: provider('azdo') });
+  await git(root, ['remote', 'add', 'a-azure', azureClone]);
+  await git(root, ['remote', 'add', 'origin', 'https://github.com/example/reader']);
+  assert.equal(await pulls.list(root), 'github');
+  assert.equal(await pulls.resolve(root, 23), 'github');
+  await git(root, ['remote', 'set-url', 'origin', azureClone]);
+  assert.equal(await pulls.list(root), 'azdo');
+  assert.equal(await pulls.resolve(root, 23), 'azdo');
+  await git(root, ['remote', 'remove', 'origin']);
+  assert.equal(await pulls.list(root), 'azdo');
+  await git(root, ['remote', 'remove', 'a-azure']);
+  assert.equal(await pulls.list(root), 'github');
 });
