@@ -5,6 +5,13 @@ import { ReaderError } from './workspace.mjs';
 const invalidName = /[\\/\p{Cc}\p{Cs}]/u;
 const validName = (name) => name && name !== '.' && name !== '..' && !invalidName.test(name);
 
+function splitDecodedNames(path) {
+  try {
+    const names = path.replace(/\/$/, '').split('/').map(decodeURIComponent);
+    return names.every(validName) ? names : null;
+  } catch { return null; }
+}
+
 export function azureRepo(url) {
   if (typeof url !== 'string' || /[\p{Cc}\\?#]/u.test(url)) return null;
   const https = /^https:\/\/(?:[^/@]+@)?(dev\.azure\.com|[a-z0-9-]+\.visualstudio\.com)\/(.+)$/i.exec(url);
@@ -12,24 +19,21 @@ export function azureRepo(url) {
   if (!https && !ssh) return null;
   const host = (https?.[1] ?? ssh[2]).toLowerCase();
   const modern = host === 'dev.azure.com';
-  try {
-    // Split before decoding so encoded separators and dot segments cannot change the URL structure.
-    const parts = (https?.[2] ?? ssh[3]).replace(/\/$/, '').split('/').map(decodeURIComponent);
-    if (!parts.every(validName)) return null;
-    if (ssh) {
-      const [org, project, repo] = parts;
-      return parts.length === 3 ? { base: `https://dev.azure.com/${encodeURIComponent(org)}`, project, repo } : null;
-    }
-    const org = modern ? parts.shift() : null;
-    if (!modern && /^DefaultCollection$/i.test(parts[0])) parts.shift();
-    if (parts.length > 2 && parts.at(-3) === '_git' && ['_full', '_optimized'].includes(parts.at(-2))) {
-      parts.splice(-2, 1);
-    }
-    if (parts.at(-2) !== '_git' || parts.length > 3) return null;
-    const repo = parts.at(-1);
-    return { base: modern ? `https://${host}/${encodeURIComponent(org)}` : `https://${host}`,
-      project: parts.length === 2 ? repo : parts[0], repo };
-  } catch { return null; }
+  const parts = splitDecodedNames(https?.[2] ?? ssh[3]);
+  if (!parts) return null;
+  if (ssh) {
+    const [org, project, repo] = parts;
+    return parts.length === 3 ? { base: `https://dev.azure.com/${encodeURIComponent(org)}`, project, repo } : null;
+  }
+  const org = modern ? parts.shift() : null;
+  if (!modern && /^DefaultCollection$/i.test(parts[0])) parts.shift();
+  if (parts.length > 2 && parts.at(-3) === '_git' && ['_full', '_optimized'].includes(parts.at(-2))) {
+    parts.splice(-2, 1);
+  }
+  if (parts.at(-2) !== '_git' || parts.length > 3) return null;
+  const repo = parts.at(-1);
+  return { base: modern ? `https://${host}/${encodeURIComponent(org)}` : `https://${host}`,
+    project: parts.length === 2 ? repo : parts[0], repo };
 }
 
 const nonInteractive = { GCM_INTERACTIVE: 'never', GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '' };

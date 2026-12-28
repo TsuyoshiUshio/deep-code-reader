@@ -2,8 +2,6 @@ import { azdo as azureDevOps, azureRepo } from './azdo.mjs';
 import { github as gitHub } from './github.mjs';
 import { git } from './git.mjs';
 
-export { pullRange } from './pull-range.mjs';
-
 async function azureRemote(root) {
   try {
     const remotes = (await git(root, ['remote'])).trim().split(/\r?\n/);
