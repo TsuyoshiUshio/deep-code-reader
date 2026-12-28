@@ -1,61 +1,68 @@
+![Deep Code Reader: read the code your agent wrote, without leaving the app](assets/readme/banner-en.png)
+
 # Deep Code Reader
 
-[日本語](README.ja.md)
+[日本語](README.ja.md) | [Install](#install) | [Guide](docs/guide.md)
 
-Deep Code Reader is a GitHub Copilot App canvas for reading the code in your session. Browse files with syntax highlighting, copy selected lines with their file reference, or ask Copilot about those lines in English or Japanese. Use the per-file call graph to jump to callers and callees.
+Your agent wrote the code. Now you need to understand it.
 
-## Install from a checkout
+Deep Code Reader is a canvas for the GitHub Copilot App that does one job: reading code. See what a PR or commit changed, open any other file in the repository, and ask Copilot about the lines in front of you. You stay in the app the whole time.
 
-The built extension is committed, so installing needs no npm step. Substitute your checkout's absolute path for `<path>`.
+![A pull request in Deep Code Reader. Changed files are listed on the left, ten lines are selected, and one-click questions appear below them](assets/readme/code-en.png)
+
+## Why another way to read code?
+
+| | Read the changes | Read the rest of the repository | Ask AI |
+|---|---|---|---|
+| **Open VS Code** | It is hard to tell which lines belong to the PR or commit | Yes | An extra step to bring the code back to your session |
+| **Open the PR or commit page** | Yes | Files outside the diff are awkward to reach | An extra step to bring the code back to your session |
+| **Deep Code Reader** | Highlighted in the code | One click on **All** | One click on the selected lines |
+
+## What you can do
+
+### See the changes and the code around them
+
+Code has syntax highlighting, and changed lines are marked in place. Pick a PR or commit to list its changed files. When you need context, select **All** to read the whole repository at that revision, with the changes still marked. It works with pull requests on GitHub and Azure DevOps.
+
+### Ask about any lines in one click
+
+Select code, then click **Explain**, **Why this way?**, **Change impact**, **Find bugs**, or **Trace an example**. You can also type your own question. Copilot gets the file, the line numbers, and the revision, and answers in your current chat.
+
+### Follow calls on a visual graph
+
+Open **Call graph** to see who calls the current file and what it calls. Click a function to jump to its code. The graph supports JavaScript, TypeScript, Python, C#, Go, Java, Bash, and PowerShell.
+
+![The call graph for github.mjs, with callers on the left and callees on the right](assets/readme/graph-en.png)
+
+### Look at the same code as Copilot
+
+You and Copilot share the canvas. Copilot can read your selection, so you can ask "Is this the right place for this check?" in chat without pasting code. It can also open a file at the lines it is talking about.
+
+### Read in English or Japanese
+
+Switch the language from the top bar. The questions and Copilot's answers to them follow it.
+
+## Install
+
+Run these commands in a terminal:
 
 ```sh
-copilot plugin marketplace add "<path>"
+copilot plugin marketplace add TsuyoshiUshio/deep-code-reader
 copilot plugin install deep-code-reader@deep-code-reader
 ```
 
-After installation, start or reload a Copilot App session. Ask Copilot to open **Deep Code Reader**. It starts in the session's working directory. You can also ask it to open a specific file and line range.
+Start or reload a GitHub Copilot App session, then ask:
 
-## Read and ask about code
+> Open Deep Code Reader
 
-1. Select a file in the file list.
-2. Select one or more lines. Copy the selection, choose a preset question, or write your own.
-   Minimize the question popup to read the code, then reopen it from the button at the bottom right. Close the popup to clear the selection.
-3. Open the call graph to follow a call to its definition or see which other files call into the current file.
+You can also name what you want to read:
 
-Markdown files open in **Preview** unless they have line changes, were deleted, or you specify a line range. Switch to **Code** to read the source. Preview loads local images from the active view, not remote images.
+> Open PR 12 in Deep Code Reader
 
-With no revision selected, questions use the saved file on disk. When a PR or commit is selected, questions use that revision. Deleted files use the previous revision. For more than 400 selected lines, Copilot receives a reference instead of the snippet.
+GitHub pull requests need the [GitHub CLI](https://cli.github.com/), signed in to an account that can read the repository. Azure DevOps pull requests use your Git credentials.
 
-## Browse a PR or commit
+## Learn more
 
-In a Git workspace, choose **PR** or **Commit** above the file filter. Filter the list or type a PR number or commit SHA and press Enter. For GitHub, sign in to the [GitHub CLI](https://cli.github.com/) with an account that can access the repository. Azure DevOps uses your clone's Git credentials and needs no extra tool. An SSH clone needs an HTTPS Git credential for the same Azure DevOps organization. The reader fetches missing PR objects without checking out the PR or changing refs, the index, or the working tree.
+The [guide](docs/guide.md) covers [PR and commit browsing](docs/guide.md#browse-a-pr-or-commit), [call graph limits](docs/guide.md#what-the-call-graph-can-tell-you), and [local development](docs/guide.md#develop-locally).
 
-The tree starts with changed files. Select **All** to browse every file in the same revision without losing your place. Select **PR** or **Commit** again to return to changed files. **A**, **M**, **D**, and **R** mean added, modified, deleted, and renamed. A dot marks a collapsed folder that contains changes. Deleted files show their previous contents.
-
-In **Code**, green rows show additions, blue rows show modifications, and a red line marks a deletion. Use the arrows beside the file details or press **Alt+↑** and **Alt+↓** to jump between changes.
-
-Click the revision chip in the top bar to reopen the sidebar. Click the revision title to pick another revision. Use the **×** next to the title to return to the working tree. Copilot can open the canvas with `pr` or `commit`, or change the revision with `set_scope`.
-
-## What the call graph can tell you
-
-The graph uses syntax, not the compiler or runtime. It supports JavaScript, JSX, TypeScript, TSX, Python, C#, Bash, PowerShell, Go, and Java. **Resolved** means the reader found one definition in the same file or through a supported import. **Name match** means it found one candidate by name in the same language family. Verify name matches before relying on them.
-
-The reader follows relative ES module imports, static Python module imports, and literal Bash and PowerShell source paths. It does not follow CommonJS `require`, package exports, re-exports, dynamic imports, compiler aliases, or runtime dispatch. It cannot reliably account for overloads or shadowed names. Go, Java, and C# do not have import-aware cross-file resolution.
-
-The file tree lists up to 20,000 files. In a revision, all changed paths stay listed even if they exceed that limit. The graph indexes up to 3,000 parseable files, starting near the selected file, and can include unchanged files from the active revision. It skips minified files and files larger than 1 MiB. The file view does not open files larger than 2 MiB and shows files larger than 400 KiB without syntax highlighting.
-
-## Develop locally
-
-Development needs Node.js 22 or later. The UI tests need Microsoft Edge.
-
-```sh
-npm ci
-npm test
-npm run dev -- "<workspace>"
-npm run build
-node test/bundle-smoke.mjs
-```
-
-Open the URL printed by `npm run dev`. Pass `--port N` after the workspace path to choose a port. Ask requests print to the terminal in dev mode.
-
-The output is `extensions/deep-code-reader`. Commit it with the source change that produced it. Run `node build.mjs --check` after committing to verify that the output in `HEAD` matches the source.
+Deep Code Reader is available under the [MIT license](LICENSE).

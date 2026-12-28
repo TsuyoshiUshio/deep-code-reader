@@ -1,0 +1,57 @@
+# Deep Code Reader guide
+
+[日本語](guide.ja.md) | [Back to the README](../README.md)
+
+## Read and ask about code
+
+1. Select a file in the file list.
+2. Select one or more lines. Copy the selection, choose a preset question, or write your own.
+   Minimize the question popup to read the code, then reopen it from the button at the bottom right. Close the popup to clear the selection.
+3. Open the call graph to follow a call to its definition or see which other files call into the current file.
+
+Markdown files open in **Preview** unless they have line changes, were deleted, or you specify a line range. Switch to **Code** to read the source. Preview loads local images from the active view, not remote images.
+
+With no revision selected, questions use the saved file on disk. When a PR or commit is selected, questions use that revision. Deleted files use the previous revision. For more than 400 selected lines, Copilot receives a reference instead of the snippet.
+
+## Browse a PR or commit
+
+In a Git workspace, choose **PR** or **Commit** above the file filter. Filter the list or type a PR number or commit SHA and press Enter. For GitHub, sign in to the [GitHub CLI](https://cli.github.com/) with an account that can access the repository. Azure DevOps uses your clone's Git credentials and needs no extra tool. An SSH clone needs an HTTPS Git credential for the same Azure DevOps organization. The reader fetches missing PR objects without checking out the PR or changing refs, the index, or the working tree.
+
+The tree starts with changed files. Select **All** to browse every file in the same revision without losing your place. Select **PR** or **Commit** again to return to changed files. **A**, **M**, **D**, and **R** mean added, modified, deleted, and renamed. A dot marks a collapsed folder that contains changes. Deleted files show their previous contents.
+
+In **Code**, green rows show additions, blue rows show modifications, and a red line marks a deletion. Use the arrows beside the file details or press **Alt+↑** and **Alt+↓** to jump between changes.
+
+Click the revision chip in the top bar to reopen the sidebar. Click the revision title to pick another revision. Use the **×** next to the title to return to the working tree. Copilot can open the canvas with `pr` or `commit`, or change the revision with `set_scope`.
+
+## What the call graph can tell you
+
+The graph uses syntax, not the compiler or runtime. It supports JavaScript, JSX, TypeScript, TSX, Python, C#, Bash, PowerShell, Go, and Java. **Resolved call** means the reader found one definition in the same file or through a supported import. **Matched by name** means it found one candidate by name in the same language family. Verify these matches before relying on them.
+
+The reader follows relative ES module imports, static Python module imports, and literal Bash and PowerShell source paths. It does not follow CommonJS `require`, package exports, re-exports, dynamic imports, compiler aliases, or runtime dispatch. It cannot reliably account for overloads or shadowed names. Go, Java, and C# do not have import-aware cross-file resolution.
+
+The file tree lists up to 20,000 files. In a revision, all changed paths stay listed even if they exceed that limit. The graph indexes up to 3,000 parseable files, starting near the selected file, and can include unchanged files from the active revision. It skips minified files and files larger than 1 MiB. The file view does not open files larger than 2 MiB and shows files larger than 400 KiB without syntax highlighting.
+
+## Install from a checkout
+
+The built extension is committed, so installing needs no npm step. Substitute your checkout's absolute path for `<path>`.
+
+```sh
+copilot plugin marketplace add "<path>"
+copilot plugin install deep-code-reader@deep-code-reader
+```
+
+## Develop locally
+
+Development needs Node.js 22 or later. The UI tests need Microsoft Edge.
+
+```sh
+npm ci
+npm test
+npm run dev -- "<workspace>"
+npm run build
+node test/bundle-smoke.mjs
+```
+
+Open the URL printed by `npm run dev`. Pass `--port N` after the workspace path to choose a port. Ask requests print to the terminal in dev mode.
+
+The output is `extensions/deep-code-reader`. Commit it with the source change that produced it. Run `node build.mjs --check` after committing to verify that the output in `HEAD` matches the source.

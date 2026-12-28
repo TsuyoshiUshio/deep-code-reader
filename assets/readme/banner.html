@@ -1,0 +1,55 @@
+<!doctype html>
+<!-- Source of banner-en.png and banner-ja.png. Open with ?lang=en or ?lang=ja at 1280x400 and capture at 2x with a transparent background. -->
+<html lang="en">
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1280px; height: 400px; background: transparent; font-family: "Segoe UI Variable Display", "Segoe UI", "Yu Gothic UI", sans-serif; color: #fff; }
+  .banner { position: relative; width: 1280px; height: 400px; overflow: hidden; border-radius: 24px;
+    background: radial-gradient(700px 420px at 78% 108%, #ffb84d38, transparent 70%), linear-gradient(180deg, #1b6cf2 0%, #14328f 48%, #0a1340 100%); }
+  .banner > svg { position: absolute; inset: 0; }
+  .brand { position: absolute; left: 64px; top: 72px; width: 580px; }
+  .name { display: flex; align-items: center; gap: 22px; font-size: 55px; font-weight: 700; letter-spacing: -1.4px; white-space: nowrap; }
+  .name img { width: 92px; height: 92px; border-radius: 22px; box-shadow: 0 10px 34px #030a2c99, 0 0 0 1px #ffffff40; }
+  .line { margin-top: 32px; font-size: 32px; line-height: 1.35; font-weight: 600; }
+  .sub { margin-top: 12px; font-size: 21px; color: #c4dcff; }
+  .code { position: absolute; left: 706px; top: 50px; width: 336px; padding: 16px 0; border-radius: 14px; background: #0d1220f2; border: 1px solid #8fd0ff4d; box-shadow: 0 24px 60px #02061f99; font: 15px/27px Consolas, monospace; white-space: pre; color: #dce6f7; }
+  .code div { padding: 0 18px; border-left: 3px solid transparent; }
+  .code i { font-style: normal; display: inline-block; width: 30px; color: #66748f; }
+  .code .add { background: #1a3a2c; border-color: #72cc94; }
+  .code .pick { background: #4a3717; border-color: #ffb84d; }
+  .code .pick i { color: #ffca7e; }
+  b { font-weight: 400; color: #ff8e9b; } u { text-decoration: none; color: #c9a3ff; } s { text-decoration: none; color: #9fd0ff; }
+  .ask { position: absolute; left: 742px; top: 292px; display: flex; gap: 8px; padding: 11px; border-radius: 12px; background: #141a2b; border: 1px solid #ffb84d; box-shadow: 0 14px 36px #02061fcc; font-size: 16px; font-weight: 600; }
+  .ask span { padding: 5px 12px; border-radius: 8px; border: 1px solid #ffffff2e; white-space: nowrap; }
+  .ask span:first-child { background: #ffb84d; border-color: #ffb84d; color: #2a1a00; }
+  .node { position: absolute; left: 1112px; width: 132px; padding: 10px 12px; border-radius: 10px; background: #0d1220f2; border: 1px solid #8fd0ff66; font: 14px Consolas, monospace; }
+</style>
+<div class="banner">
+  <svg viewBox="0 0 1280 400" fill="none">
+    <g fill="#fff" opacity=".055"><path d="M130 0h130L70 400H-120zM420 0h80l-90 400H270zM820 0h170l130 400H880z"/></g>
+    <g stroke="#8fd0ff" stroke-width="2" opacity=".85"><path d="M1042 162C1080 162 1076 92 1112 92M1042 189C1080 189 1078 182 1112 182M1042 216C1080 216 1076 272 1112 272"/></g>
+    <g fill="#ffd58a"><circle cx="1042" cy="162" r="4"/><circle cx="1042" cy="189" r="4"/><circle cx="1042" cy="216" r="4"/></g>
+  </svg>
+  <div class="brand">
+    <div class="name"><img src="../logo.svg" alt="">Deep Code Reader</div>
+    <p class="line"></p>
+    <p class="sub"></p>
+  </div>
+  <div class="code"><div><i>21</i><b>export function</b> <u>openPull</u>(id) {</div><div class="add"><i>22</i>  <b>const</b> <s>pr</s> = <u>findPull</u>(id);</div><div class="add"><i>23</i>  <b>if</b> (!pr) <b>return</b> <s>null</s>;</div><div class="pick"><i>24</i>  <b>const</b> <s>files</s> = <u>diff</u>(pr);</div><div class="pick"><i>25</i>  <b>const</b> <s>tree</s> = <u>build</u>(files);</div><div class="pick"><i>26</i>  <b>return</b> <u>render</u>(tree);</div><div><i>27</i>}</div><div> </div></div>
+  <div class="ask"></div>
+  <div class="node" style="top:72px">diff.ts</div><div class="node" style="top:162px">tree.ts</div><div class="node" style="top:252px">view.ts</div>
+</div>
+<script>
+  const text = {
+    en: ['Read the code your agent wrote,<br>without leaving the app.', 'A canvas for the GitHub Copilot App', ['Explain', 'Why this way?', 'Find bugs']],
+    ja: ['エージェントが書いたコードを、<br>アプリを離れずに読む。', 'GitHub Copilot App のためのキャンバス', ['解説して', 'なぜこう書くの？', 'バグはある？']],
+  };
+  const lang = new URLSearchParams(location.search).get('lang') === 'ja' ? 'ja' : 'en';
+  const [line, sub, asks] = text[lang];
+  document.documentElement.lang = lang;
+  document.querySelector('.line').innerHTML = line;
+  document.querySelector('.sub').textContent = sub;
+  document.querySelector('.ask').innerHTML = asks.map(ask => `<span>${ask}</span>`).join('');
+</script>
+</html>
