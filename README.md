@@ -22,9 +22,17 @@ After installation, start or reload a Copilot App session. Ask Copilot to open *
    Minimize the question popup to read the code, then reopen it from the button at the bottom right. Close the popup to clear the selection.
 3. Open the call graph to follow a call to its definition or see which other files call into the current file.
 
-Markdown files open in **Preview** unless you specify a line range. Switch to **Code** to read the source. Preview shows images from the workspace. It does not load remote images.
+In **All**, Markdown files open in **Preview** unless you specify a line range. Switch to **Code** to read the source. Preview loads local images from the active view, not remote images.
 
-An ask uses the current file on disk, not editor changes that have not been saved. For more than 400 selected lines, Copilot receives the file and line reference instead of the snippet.
+In **All**, questions use the saved file on disk. In **PR** or **Commit**, they use the displayed revision, including the base for a deleted file. For more than 400 selected lines, Copilot receives a reference instead of the snippet.
+
+## Browse a PR or commit
+
+In a Git workspace, choose **PR** or **Commit** above the file filter. Filter the list or type a PR number or commit SHA and press Enter. PR browsing requires a signed-in [GitHub CLI](https://cli.github.com/) with access to the repository. The reader fetches missing PR objects without checking out the PR or changing refs, the index, or the working tree.
+
+The file tree shows only changed paths. **A**, **M**, **D**, and **R** mean added, modified, deleted, and renamed. Deleted files show their previous contents. Gutter marks show changed lines, and the arrows beside the file details jump between changes. The keyboard shortcuts are **Alt+↑** and **Alt+↓**. Changed Markdown opens in **Code** so the marks are visible.
+
+Click the revision chip in the top bar to reopen the sidebar. Click the revision title above the filter to pick another, or select **All** to return to the working tree. Copilot can also open the canvas with `pr` or `commit`, or change the active view with `set_scope`.
 
 ## What the call graph can tell you
 
@@ -32,7 +40,7 @@ The graph uses syntax, not the compiler or runtime. It supports JavaScript, JSX,
 
 The reader follows relative ES module imports, static Python module imports, and literal Bash and PowerShell source paths. It does not follow CommonJS `require`, package exports, re-exports, dynamic imports, compiler aliases, or runtime dispatch. It cannot reliably account for overloads or shadowed names. Go, Java, and C# do not have import-aware cross-file resolution.
 
-The reader lists up to 20,000 workspace files and indexes up to 3,000 parseable files, starting near the selected file. The graph skips minified files and files larger than 1 MiB. The file view does not open files larger than 2 MiB and shows files larger than 400 KiB without syntax highlighting.
+The **All** view lists up to 20,000 workspace files. The graph indexes up to 3,000 parseable files, starting near the selected file, and can include unchanged files from the active revision. It skips minified files and files larger than 1 MiB. The file view does not open files larger than 2 MiB and shows files larger than 400 KiB without syntax highlighting.
 
 ## Develop locally
 
