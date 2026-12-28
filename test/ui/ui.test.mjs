@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { formatSnippet } from '../../src/shared/snippet.mjs';
-import { callerPath, hostilePath, largePath, mainPath, oldPath, slowPath, startMock, unicodeLine } from './mock-server.mjs';
+import { calleePath, callerPath, hostilePath, largePath, mainPath, oldPath, slowPath, startMock, unicodeLine } from './mock-server.mjs';
 
 let browser;
 before(async () => { browser = await chromium.launch({ channel: 'msedge', headless: true }); });
@@ -527,4 +527,47 @@ test('a narrow canvas keeps the first selected line clear and offers graph lane 
   await page.waitForFunction(() => getComputedStyle(document.documentElement).colorScheme === 'dark');
   await page.evaluate(() => document.documentElement.dataset.colorMode = 'light');
   await page.waitForFunction(() => getComputedStyle(document.documentElement).colorScheme === 'light');
+});
+
+test('A name goes to its definition, and Back returns to the line it was used on', async t => {
+  const { page } = await fixture(t);
+  const at = line => page.locator(`.landed[data-line="${line}"]`).waitFor();
+  const title = path => page.waitForFunction(name => document.querySelector('.breadcrumb')?.textContent.includes(name), path.split('/').at(-1));
+  const link = (line, name) => row(page, line).getByRole('link', { name });
+  await link(6, 'createHistory').click();
+  await title(calleePath);
+  await at(3);
+  assert.equal(await page.locator('#selection-toolbar').isVisible(), false);
+  await link(4, 'History').click();
+  await at(7);
+  await page.locator('#history-back').click();
+  await at(4);
+  await page.keyboard.press('Alt+ArrowLeft');
+  await title(mainPath);
+  await at(6);
+  await page.locator('#history-forward').click();
+  await title(calleePath);
+  await at(4);
+  await page.locator('#history-back').click();
+  await at(6);
+
+  const guess = link(27, 'clearSelection');
+  assert.equal(await guess.getAttribute('title'), `Go to definition in ${mainPath}, line 36 · Matched by name`);
+  await gutter(page, 9).focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await at(19);
+  assert.equal(await gutter(page, 19).evaluate(node => node === document.activeElement), true);
+});
+
+test('Dragging across a linked name selects lines instead of following it', async t => {
+  const { page } = await fixture(t, { focus: { path: mainPath } });
+  const link = row(page, 9).getByRole('link', { name: 'createSessionState' });
+  const box = await link.boundingBox();
+  await page.mouse.move(box.x + 4, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 4, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await matching(page, '.selection-ref', 'session.mjs:9');
+  assert.equal(await page.locator('.landed').count(), 0);
 });

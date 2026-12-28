@@ -162,6 +162,10 @@ export class App {
     return { type, data };
   }
 
+  async links(path) {
+    return this.#state.index.links(path);
+  }
+
   async graph(path) {
     return this.#state.index.graph(path);
   }

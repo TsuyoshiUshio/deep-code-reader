@@ -56,12 +56,11 @@ export class SymbolIndex {
     return { files: new Map([...next].filter(([, entry]) => entry.symbols).map(([file, entry]) => [file, entry.symbols])), truncated };
   }
 
-  /** @returns {Promise<import('../contract.js').CallGraph>} */
-  async graph(input) {
+  async #around(input) {
     const located = await this.source.locate(input);
     const { path: selected } = located;
     const language = languageFor(selected);
-    if (!language.grammar) return { kind: 'unsupported', path: selected, language: language.id };
+    if (!language.grammar) return { selected, language };
     this.#building ??= this.source.list().then((files) => this.#scan(files, selected)).finally(() => { this.#building = undefined; });
     const index = await this.#building;
     if (!index.files.has(selected) && !this.#cache.has(selected)) {
@@ -71,11 +70,41 @@ export class SymbolIndex {
         const files = new Map(index.files);
         if (files.size === indexLimit) files.delete([...files.keys()].at(-1));
         files.set(selected, symbols);
-        return buildGraph({ ...index, files }, selected, language.id);
+        return { selected, language, index: { ...index, files } };
       }
     }
-    return buildGraph(index, selected, language.id);
+    return { selected, language, index };
   }
+
+  /** @returns {Promise<import('../contract.js').CallGraph>} */
+  async graph(input) {
+    const { selected, language, index } = await this.#around(input);
+    return index ? buildGraph(index, selected, language.id) : { kind: 'unsupported', path: selected, language: language.id };
+  }
+
+  /** @returns {Promise<import('../contract.js').CodeLink[]>} */
+  async links(input) {
+    const { selected, index } = await this.#around(input);
+    return index?.files.has(selected) ? buildLinks(index.files, selected) : [];
+  }
+}
+
+function buildLinks(files, selected) {
+  const file = files.get(selected);
+  const resolve = callResolver(files);
+  const owners = new Map();
+  for (const { path, definitions } of files.values()) for (const symbol of definitions) owners.set(symbol, path);
+  const links = new Map();
+  for (const reference of [...file.calls, ...file.references]) {
+    const { at, kinds, member, name } = reference;
+    const key = at && `${at.line}:${at.start}`;
+    if (!at || links.has(key) || kinds?.includes('function') && file.shadowed.has(name)) continue;
+    const match = resolve(file, reference);
+    if (!match || match.certainty === 'name-match' && !member && file.shadowed.has(name)) continue;
+    const { definition: { node, at: { line } }, certainty } = match;
+    links.set(key, { ...at, target: { path: owners.get(match.definition), line, name: node.name, kind: node.kind }, certainty });
+  }
+  return [...links.values()].sort((a, b) => a.line - b.line || a.start - b.start);
 }
 
 function buildGraph(index, selected, language) {
@@ -84,6 +113,7 @@ function buildGraph(index, selected, language) {
   const callers = new Map(), callees = new Map(), edges = new Map();
   const functions = new Map();
   for (const { node } of files.get(selected)?.definitions ?? []) {
+    if (node.kind === 'type') continue;
     if (node.kind === 'class' || !functions.has(node.id)) functions.set(node.id, node);
   }
   const center = { path: selected, functions: [...functions.values()].sort((a, b) => a.line - b.line) };

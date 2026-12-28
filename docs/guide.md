@@ -23,6 +23,12 @@ In **Code**, green rows show additions, blue rows show modifications, and a red 
 
 Click the revision chip in the top bar to reopen the sidebar. Click the revision title to pick another revision. Use the **×** next to the title to return to the working tree. Copilot can open the canvas with `pr` or `commit`, or change the revision with `set_scope`.
 
+## Go to a definition
+
+In **Code**, point at a function, method, class, or type name. If the name gets an underline, click it to open its definition. The arrows at the top left, or **Alt+←** and **Alt+→**, take you back to the line you left and forward again. From a line number, press **→** to reach the names on that line, then **Enter** to follow one.
+
+A name is a link only when the reader finds exactly one definition for it, using the same rules as the call graph. The tooltip shows the destination. A dotted underline and **Matched by name** mark a match that needs checking: a built-in call such as `element.focus()` can point at your own `focus` method. Overloads, interface methods with several matching names, Go calls such as `pkg.Func()`, and libraries outside the workspace have no link. Variables and constants have none either.
+
 ## What the call graph can tell you
 
 The graph uses syntax, not the compiler or runtime. It supports JavaScript, JSX, TypeScript, TSX, Python, C#, Bash, PowerShell, Go, and Java. **Resolved call** means the reader found one definition in the same file or through a supported import. **Matched by name** means it found one candidate by name in the same language family. Verify these matches before relying on them.

@@ -28,6 +28,10 @@ Code has syntax highlighting, and changed lines are marked in place. Pick a PR o
 
 Select code, then click **Explain**, **Why this way?**, **Change impact**, **Find bugs**, or **Trace an example**. You can also type your own question. Copilot gets the file, the line numbers, and the revision, and answers in your current chat.
 
+### Jump to a definition and back
+
+Click a function, method, class, or type name in the code to open its definition. The back arrow returns you to the line you left. The [guide](docs/guide.md#go-to-a-definition) lists which names can be followed.
+
 ### Follow calls on a visual graph
 
 Open **Call graph** to see who calls the current file and what it calls. Click a function to jump to its code. The graph supports JavaScript, TypeScript, Python, C#, Go, Java, Bash, and PowerShell.

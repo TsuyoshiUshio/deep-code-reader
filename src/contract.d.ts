@@ -64,6 +64,16 @@ export type FileView =
 
 export interface TokenStyle { light: string; dark: string; italic?: true; bold?: true }
 
+/** GET api/links?path= -> CodeLink[], sorted by position. Names without exactly one known definition are absent. */
+export interface CodeLink {
+  line: number;
+  /** 0-based UTF-16 columns within the line; end is exclusive. */
+  start: number;
+  end: number;
+  target: { path: string; line: number; name: string; kind: "function" | "method" | "class" | "type" };
+  certainty: CallEdge["certainty"];
+}
+
 /** GET api/callgraph?path= */
 export type CallGraph =
   | { kind: "unsupported"; path: string; language: string }

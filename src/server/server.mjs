@@ -72,6 +72,7 @@ export async function startServer({ root, scope, focus, send, port = 0, pulls })
   const gets = {
     workspace: () => app.workspace(),
     file: (params) => app.file(params.get('path')),
+    links: (params) => app.links(params.get('path')),
     callgraph: (params) => app.graph(params.get('path')),
     scopes: (params) => app.scopes(params.get('kind')),
     prefs: () => prefs.get(),

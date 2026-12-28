@@ -151,6 +151,20 @@ const graph = { kind: 'graph', path: mainPath, language: 'javascript', center, c
   wire(start, callees[1].functions[1], [7], 'name-match'),
 ], unresolvedCalls: 3, indexedFiles: 350, truncated: true };
 
+const link = (path, line, name, target, certainty = 'resolved') => {
+  const start = fileViews.get(path).lines[line - 1].map(([, text]) => text).join('').lastIndexOf(name);
+  return { line, start, end: start + name.length, target: { kind: 'function', name, ...target }, certainty };
+};
+const links = {
+  [mainPath]: [
+    link(mainPath, 1, 'createHistory', { path: calleePath, line: 3 }),
+    link(mainPath, 6, 'createHistory', { path: calleePath, line: 3 }),
+    link(mainPath, 9, 'createSessionState', { path: mainPath, line: 19 }),
+    link(mainPath, 27, 'clearSelection', { path: mainPath, line: 36 }, 'name-match'),
+  ],
+  [calleePath]: [link(calleePath, 4, 'History', { path: calleePath, line: 7, kind: 'class' })],
+};
+
 const staticFiles = new Map([
   ['', ['../../src/ui/index.html', 'text/html']],
   ['logo.svg', ['../../assets/logo.svg', 'image/svg+xml']],
@@ -280,6 +294,7 @@ export async function startMock({ focus = null, prefs: initialPrefs = {}, askDel
           return json(!scoped ? file : { ...file, marks: current.view.changes.some(change => change.path === path) ? marks[path] ?? [] : [],
             deleted: path === oldPath });
         }
+        if (resource === 'api/links') return json(links[url.searchParams.get('path')] ?? []);
         if (resource === 'api/callgraph') {
           const path = url.searchParams.get('path');
           if (!workspace.files.includes(path)) return error('not_found', 404);
