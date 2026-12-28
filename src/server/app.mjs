@@ -4,7 +4,10 @@ import { SymbolIndex } from './callgraph.mjs';
 import { createHighlighter } from './highlight.mjs';
 import { languageFor } from './languages.mjs';
 import { buildPrompt } from './ask.mjs';
-import { ignoredWatchPath, listWorkspace, locateFile, readFile, readLocatedBytes, ReaderError, workspaceRoot } from './workspace.mjs';
+import { fileCap, ignoredWatchPath, listWorkspace, ReaderError, workspaceRoot } from './workspace.mjs';
+import { diskSource } from './source.mjs';
+import { github } from './github.mjs';
+import { resolveRevision, scopes } from './revision.mjs';
 
 const imageTypes = new Map(Object.entries({
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
@@ -18,13 +21,14 @@ function range(start, end) {
   return { start, end };
 }
 
-async function selectionAt(root, selection, includeLongCode = true) {
+async function selectionAt(reader, selection, includeLongCode = true) {
   const lines = range(selection?.start, selection?.end);
-  const file = await readFile(root, selection.path);
+  const located = await reader.locate(selection.path);
+  const file = await reader.read(located);
   if (file.kind !== 'code') throw new ReaderError('bad_request', 'Select lines in a text file under 2 MB.');
   const source = file.text.split('\n');
   if (lines.end > source.length) throw badRange();
-  return { path: file.path, ...lines, language: languageFor(file.path).id,
+  return { path: file.path, revision: located.revision ?? null, ...lines, language: languageFor(file.path).id,
     code: includeLongCode || lines.end - lines.start < 400 ? source.slice(lines.start - 1, lines.end).join('\n') : '' };
 }
 
@@ -33,27 +37,32 @@ export class App {
   #watcher;
   #timer;
   #closed = false;
+  #request = 0;
   #listeners = new Set();
 
-  constructor(send) { this.send = send; }
+  constructor(send, gitHub = github()) { this.send = send; this.gitHub = gitHub; }
 
   async setWorkspace(input, focusInput) {
+    const request = ++this.#request;
     const root = await workspaceRoot(input);
     const workspace = await listWorkspace(root);
-    const focus = focusInput ? await this.#locateFocus(root, focusInput) : null;
+    const { name, isGit } = workspace;
+    const state = { root, name, isGit, workspace: Promise.resolve(workspace), selection: null, view: { kind: 'all' } };
+    const source = diskSource(root, () => this.#listing(state));
+    const focus = focusInput ? await this.#locateFocus(source, focusInput) : null;
     if (this.#closed) throw new ReaderError('internal', 'The canvas is closed.');
+    if (request !== this.#request) return this.workspace();
     this.#watcher?.close();
     clearTimeout(this.#timer);
-    const state = { root, workspace: Promise.resolve(workspace), focus, selection: null,
-      index: new SymbolIndex(root), highlight: createHighlighter() };
+    Object.assign(state, { source, focus, index: new SymbolIndex(source), highlight: createHighlighter() });
     this.#state = state;
     try {
       const watcher = watch(root, { recursive: true, persistent: false }, (_, filename) => {
-        if (ignoredWatchPath(filename)) return;
+        if (ignoredWatchPath(filename) || this.#state.view.kind !== 'all') return;
         clearTimeout(this.#timer);
         this.#timer = setTimeout(() => {
-          if (this.#state !== state || this.#closed) return;
-          state.workspace = null;
+          if (this.#watcher !== watcher || this.#state.view.kind !== 'all' || this.#closed) return;
+          this.#state.workspace = null;
           this.#publish({ type: 'workspace-changed' });
         }, 180);
       });
@@ -62,7 +71,44 @@ export class App {
     } catch {}
     this.#publish({ type: 'workspace-changed' });
     if (focus) this.#publish({ type: 'focus', selection: focus });
-    return { ...workspace, focus };
+    return { ...workspace, focus, view: state.view };
+  }
+
+  #requireGit(state) {
+    if (!state.isGit) throw new ReaderError('not_git', 'The workspace is not a Git repository.');
+  }
+
+  async scopes(kind) {
+    const state = this.#state;
+    this.#requireGit(state);
+    return scopes(state.root, kind, this.gitHub);
+  }
+
+  async setScope(scope) {
+    const request = ++this.#request;
+    const current = this.#state;
+    const { root, name, isGit } = current;
+    const state = { root, name, isGit, focus: null, selection: null, view: { kind: 'all' } };
+    let listing;
+    if (scope?.kind === 'all') {
+      listing = await listWorkspace(root);
+      state.isGit = listing.isGit;
+      state.source = diskSource(root, () => this.#listing(state));
+    } else {
+      this.#requireGit(current);
+      Object.assign(state, await resolveRevision(root, scope ?? {}, this.gitHub));
+      state.changes = new Map(state.view.changes.map((change) => [change.path, change]));
+      const unchanged = (await state.source.list()).filter(path => !state.changes.has(path)).sort();
+      const remaining = Math.max(0, fileCap - state.changes.size);
+      const files = [...state.changes.keys(), ...unchanged.slice(0, remaining)].sort();
+      listing = { root, name, isGit, files, truncated: unchanged.length > remaining || files.length > fileCap };
+    }
+    if (this.#closed) throw new ReaderError('internal', 'The canvas is closed.');
+    if (request !== this.#request) return this.workspace();
+    Object.assign(state, { workspace: Promise.resolve(listing), index: new SymbolIndex(state.source), highlight: createHighlighter() });
+    this.#state = state;
+    this.#publish({ type: 'workspace-changed' });
+    return { ...listing, focus: null, view: state.view };
   }
 
   #listing(state) {
@@ -71,13 +117,13 @@ export class App {
 
   async workspace() {
     const state = this.#state;
-    return { ...await this.#listing(state), focus: state.focus };
+    return { ...await this.#listing(state), focus: state.focus, view: state.view };
   }
 
-  async #locateFocus(root, { path, startLine, endLine = startLine }) {
+  async #locateFocus(source, { path, startLine, endLine = startLine }) {
     const lines = range(startLine === undefined ? 1 : startLine, endLine === undefined ? 1 : endLine);
-    const located = await locateFile(root, path, { allowAbsolute: true });
-    if (startLine === undefined && endLine === undefined && languageFor(located.path).id === 'markdown') {
+    const located = await source.locate(path, { allowAbsolute: true });
+    if (startLine === undefined && endLine === undefined && (source.marks || languageFor(located.path).id === 'markdown')) {
       return { path: located.path };
     }
     return { path: located.path, ...lines };
@@ -85,7 +131,7 @@ export class App {
 
   async focus(input) {
     const state = this.#state;
-    const selection = await this.#locateFocus(state.root, input);
+    const selection = await this.#locateFocus(state.source, input);
     if (state === this.#state && !this.#closed) {
       state.focus = selection;
       state.selection = null;
@@ -95,39 +141,43 @@ export class App {
   }
 
   async file(path) {
-    const { root, highlight } = this.#state;
-    return highlight(await readFile(root, path));
+    const { source, highlight, changes } = this.#state;
+    const located = await source.locate(path);
+    const file = await source.read(located);
+    const result = await highlight(file);
+    if (result.kind !== 'code' || !changes) return result;
+    const lines = file.text ? result.lines.length - Number(file.text.endsWith('\n')) : 0;
+    return { ...result, marks: await source.marks(located, lines), deleted: changes.get(located.path)?.status === 'deleted' };
   }
 
   async asset(path) {
-    const file = await locateFile(this.#state.root, path);
+    const { source } = this.#state;
+    const file = await source.locate(path);
     const type = imageTypes.get(extname(file.path).toLowerCase());
-    if (!type || !imageTypes.has(extname(file.physical).toLowerCase())) {
+    if (!type || !imageTypes.has(extname(file.physical ?? file.path).toLowerCase())) {
       throw new ReaderError('not_found', 'The image was not found.');
     }
-    const { data } = await readLocatedBytes(file, 8 * 1024 * 1024);
+    const { data } = await source.readBytes(file, 8 * 1024 * 1024);
     if (!data) throw new ReaderError('bad_request', 'The image is too large.');
     return { type, data };
   }
 
   async graph(path) {
-    const state = this.#state;
-    const { files } = await this.#listing(state);
-    return state.index.graph(path, files);
+    return this.#state.index.graph(path);
   }
 
   async setSelection(selection) {
     const state = this.#state;
-    const value = selection === null ? null : await selectionAt(state.root, selection, false);
+    const value = selection === null ? null : await selectionAt(state.source, selection, false);
     state.selection = value && { path: value.path, start: value.start, end: value.end };
   }
 
   async getSelection() {
-    const { root, selection } = this.#state;
+    const { source, selection } = this.#state;
     if (!selection) return null;
     try {
-      const { path, start, end, code, language } = await selectionAt(root, selection);
-      return { path, range: { start, end }, code, language };
+      const { path, start, end, code, language, revision } = await selectionAt(source, selection);
+      return { path, range: { start, end }, code, language, revision };
     } catch (error) {
       if (error instanceof ReaderError) return null;
       throw error;
@@ -135,9 +185,11 @@ export class App {
   }
 
   async ask({ selection, question, lang }) {
-    const { root } = this.#state;
-    const { path, start, end, code, language } = await selectionAt(root, selection, false);
-    const message = buildPrompt({ selection: { path, start, end }, question, lang, root, code, language });
+    const state = this.#state;
+    const { root, source, view } = state;
+    const { path, start, end, code, language, revision } = await selectionAt(source, selection, false);
+    if (state !== this.#state) throw new ReaderError('bad_request', 'The view changed before the question was sent.');
+    const message = buildPrompt({ selection: { path, start, end }, question, lang, root, code, language, view, revision });
     try { await this.send(message); } catch { throw new ReaderError('send_failed', 'Copilot did not accept the question.'); }
   }
 

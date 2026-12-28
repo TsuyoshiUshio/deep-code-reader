@@ -166,6 +166,13 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
     gutters = [];
     painted = null;
     keyboardLine = 1;
+    const marks = new Map(), removals = new Map();
+    for (const { kind, start, end } of file.marks ?? []) {
+      if (kind === 'removed') {
+        const line = Math.max(1, start);
+        removals.set(line, [...removals.get(line) ?? [], start === 0 ? 'before' : 'after']);
+      } else for (let n = start; n <= end; n++) marks.set(n, kind);
+    }
     for (let i = 0; i < file.lines.length; i += chunkSize) {
       const chunk = el('div', { class: 'code-chunk' });
       const end = Math.min(i + chunkSize, file.lines.length);
@@ -183,7 +190,8 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
         }
         if (!width) source.append(el('br'));
         columns = Math.max(columns, width);
-        const row = el('div', { class: 'code-row', 'data-line': n }, gutter, source);
+        const row = el('div', { class: 'code-row', 'data-line': n,
+          'data-mark': marks.get(n) ?? null, 'data-removed': removals.get(n)?.join(' ') ?? null }, gutter, source);
         chunk.append(row);
         lines.push(row);
         gutters.push(gutter);
@@ -202,7 +210,11 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
   function translate() {
     const { t } = get();
     scroll.setAttribute('aria-label', t.source);
-    gutters.forEach((gutter, i) => setLabel(gutter, t.line(i + 1)));
+    gutters.forEach((gutter, i) => {
+      const { mark, removed } = lines[i].dataset;
+      const boundaries = removed ? removed.split(' ').map(key => t.scope.removed[key]) : [];
+      setLabel(gutter, [t.line(i + 1), t.scope.status[mark], ...boundaries].filter(Boolean).join(' · '));
+    });
   }
 
   function choose(start, end) {
@@ -250,7 +262,7 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
   });
   body.addEventListener('keydown', event => {
     const gutter = event.target.closest('[data-gutter]');
-    if (!gutter || !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    if (!gutter || event.altKey || !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
     event.preventDefault();
     const line = Number(gutter.dataset.gutter);
     const next = Math.max(1, Math.min(lines.length, line + (event.key === 'ArrowDown' ? 1 : -1)));

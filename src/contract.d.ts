@@ -5,18 +5,41 @@
  * Errors are { error: { code: ErrorCode, message: string } } with a 4xx or 5xx status.
  */
 export type Lang = "ja" | "en";
-export type ErrorCode = "not_found" | "outside_workspace" | "bad_request" | "send_failed" | "internal";
+export type ErrorCode = "not_found" | "outside_workspace" | "bad_request" | "send_failed" | "internal"
+  | "not_git" | "gh_missing" | "gh_auth" | "gh_no_access" | "revision_missing";
 
 export interface LineRange { start: number; end: number }
 export interface Selection extends LineRange { path: string }
 export type FileFocus = Selection | { path: string; start?: never; end?: never };
+
+/** POST api/scope Scope -> Workspace. */
+export type Scope = { kind: "all" } | { kind: "pr"; number: number } | { kind: "commit"; sha: string };
+export type Change = {
+  path: string;
+  status: "added" | "modified" | "deleted" | "renamed";
+  from?: string;
+};
+export type View =
+  | { kind: "all" }
+  | { kind: "pr"; number: number; title: string; base: string; head: string; changes: Change[] }
+  | { kind: "commit"; title: string; base: string | null; head: string; changes: Change[] };
+
+/** GET api/scopes?kind=pr|commit -> ScopeOption[]. */
+export type ScopeOption =
+  | { kind: "pr"; number: number; title: string; author: string; date: string }
+  | { kind: "commit"; sha: string; title: string; author: string; date: string };
+
+/** A removed mark sits after start (0 = before line 1), with end === start. */
+export interface Mark extends LineRange { kind: "added" | "modified" | "removed" }
 
 /** GET api/workspace, and the response of POST api/workspace { root: string } (absolute path). */
 export interface Workspace {
   root: string;
   name: string;
   isGit: boolean;
+  /** In a revision, includes head files and deleted paths. Changed paths are never capped. */
   files: string[];
+  view: View;
   /** True when the file list hit its cap. */
   truncated: boolean;
   /** What open_canvas or open_file asked to show, if anything. */
@@ -31,6 +54,8 @@ export type FileView =
       styles: TokenStyle[];
       /** lines[i] is a list of [styleIndex, text]. Concatenated text is the exact source line without its newline. */
       lines: [number, string][][];
+      marks: Mark[];
+      deleted: boolean;
       /** Sanitized Markdown HTML, or null when unavailable. */
       preview: string | null;
       /** False for data languages such as JSON, YAML and HCL. */

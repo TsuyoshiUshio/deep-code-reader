@@ -5,12 +5,13 @@ import { basename, button, el, emptyView, icon, setLabel } from './dom.mjs';
 import { createGraph } from './graph.mjs';
 import { languageNames, strings } from './i18n.mjs';
 import { createPreview } from './preview.mjs';
+import { createChangeNav, createScope, scopeKey } from './scope.mjs';
 import { createTree } from './tree.mjs';
 
 const defaultLang = navigator.language.toLowerCase().startsWith('ja') ? 'ja' : 'en';
 const defaultPrefs = { lang: null, sidebarPinned: false, sidebarWidth: 256, askMinimized: false };
 const blank = phase => ({ phase, path: null, data: null, request: 0 });
-const treeStart = () => ({ active: null, expanded: new Set(), query: '' });
+const treeStart = () => ({ active: null, expanded: new Map(), query: '', listing: 'changed' });
 const emptyHistory = () => ({ entries: [], cursor: -1 });
 const sameRange = (a, b) => a?.path === b?.path && a?.start === b?.start && a?.end === b?.end;
 const sameJump = (a, b) => a?.path === b.path && a.fragment === b.fragment && sameRange(a.range, b.range);
@@ -33,7 +34,10 @@ async function api(resource, body) {
   const response = await fetch(`api/${resource}`, body === undefined ? undefined : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
-  if (!response.ok) throw new Error(String(response.status));
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw Object.assign(new Error(String(response.status)), { code: body?.error?.code });
+  }
   return response.json();
 }
 
@@ -71,7 +75,7 @@ const pin = button('', 'pin', () => {
 }, {
   iconOnly: true, className: 'icon-button pin', id: 'sidebar-pin',
 });
-const tree = createTree({ get, update, open: path => {
+const tree = createTree({ get, update, choosing: () => scope.choosing(), open: path => {
   if (!state.prefs.sidebarPinned && state.overlay !== 'closed') setOverlay('closed');
   if (state.tree.query) {
     update({ tree: { ...state.tree, query: '' } });
@@ -80,8 +84,18 @@ const tree = createTree({ get, update, open: path => {
   }
   openFile(path, null, { focusTab: true });
 } });
+const scope = createScope({ get, tree, api, change: setScope, setListing(listing) {
+  update({ tree: { ...state.tree, listing } });
+  tree.render({ reveal: true });
+}, resetFilter() {
+  tree.clear();
+  update({ tree: { ...state.tree, query: '', active: null } });
+  tree.render({ rebuildRows: true, reveal: true });
+}, showSidebar: () => toggleSidebar(true, true) });
+workspaceButton.after(scope.chip);
 const sidebar = el('aside', { class: 'sidebar', id: 'sidebar' },
-  el('div', { class: 'sidebar-head' }, sidebarTitle, el('div', {}, closeSidebar, pin)), tree.filter, tree.tree, tree.note);
+  el('div', { class: 'sidebar-head' }, sidebarTitle, el('div', {}, closeSidebar, pin)),
+  scope.control, scope.summary, tree.filter, scope.status, scope.list, tree.tree, tree.note);
 const grip = el('div', { class: 'resize-grip', role: 'separator', tabindex: '0', 'aria-orientation': 'vertical' });
 const navigatorPane = el('div', { class: 'navigator' }, rail, sidebar, grip);
 const backdrop = el('div', { class: 'backdrop', hidden: true });
@@ -90,7 +104,9 @@ backdrop.addEventListener('click', () => toggleSidebar(false, true));
 const historyBack = button('', 'back', () => moveHistory(-1), { iconOnly: true, className: 'icon-button', id: 'history-back' });
 const historyForward = button('', 'forward', () => moveHistory(1), { iconOnly: true, className: 'icon-button', id: 'history-forward' });
 const breadcrumb = el('nav', { class: 'breadcrumb' });
-const toolbarMeta = el('div', { class: 'file-meta' });
+const fileStats = el('span', { class: 'file-stats' });
+const changeNav = createChangeNav({ get, jump: (...args) => code.jump(...args) });
+const toolbarMeta = el('div', { class: 'file-meta' }, fileStats, changeNav.deleted, changeNav.root);
 const fileBar = el('div', { class: 'filebar' }, el('div', { class: 'history' }, historyBack, historyForward), breadcrumb);
 const tabs = Object.fromEntries(['preview', 'code', 'graph'].map(key => [key, button('', key, () => setTab(key), {
   role: 'tab', id: `tab-${key}`, 'aria-controls': `panel-${key}`,
@@ -246,7 +262,7 @@ function renderNavigation() {
     if (parent) breadcrumb.prepend(el('span', { class: 'crumb-parent' }, parent),
       el('span', { class: 'crumb-divider', 'aria-hidden': 'true' }, '/'));
   }
-  toolbarMeta.textContent = file.phase === 'ready' && file.data.kind === 'code'
+  fileStats.textContent = file.phase === 'ready' && file.data.kind === 'code'
     ? `${file.data.languageLabel || t.plain} · ${t.lineCount(file.data.lines.length)}` : '';
 }
 
@@ -259,6 +275,7 @@ function renderTabs() {
   codePanel.hidden = state.tab !== 'code';
   graphPanel.hidden = state.tab !== 'graph';
   preview.panel.hidden = state.tab !== 'preview';
+  changeNav.render();
 }
 
 function introductoryView() {
@@ -267,6 +284,12 @@ function introductoryView() {
   if (workspace.phase === 'error') return emptyView(t.loadFailed, '', { brand: true, actions: [
     button(t.retry, null, () => refreshWorkspace(), { className: 'primary' }),
   ] });
+  const changes = workspace.data?.view?.changes;
+  if (changes && !changes.length) {
+    return emptyView(t.scope.noChanges, '', { actions: [
+      button(t.scope.label, 'panel', () => toggleSidebar(true, true), { className: 'primary' }),
+    ] });
+  }
   if (!workspace.data?.files.length) return emptyView(t.workspaceEmpty, t.workspaceEmptyBody, { brand: true, actions: [
     button(t.changeWorkspace, 'folder', () => toggleWorkspace(true), { className: 'primary' }),
   ] });
@@ -274,7 +297,8 @@ function introductoryView() {
     button(t.tipFile, 'search', () => toggleSidebar(true, true), { className: 'tip-search' }),
     el('div', {}, icon('lines'), t.tipSelect),
     el('div', {}, icon('graph'), t.tipGraph));
-  const suggested = workspace.data.files.find(path => /^readme(?:\..+)?$/i.test(path));
+  const readme = path => /^readme(?:\..+)?$/i.test(path);
+  const suggested = changes?.find(({ path }) => readme(path))?.path ?? changes?.[0]?.path ?? workspace.data.files.find(readme);
   const quick = suggested && button(suggested, 'file', () => openFile(suggested), { className: 'suggested-file' });
   return emptyView(t.emptyTitle, t.emptyBody, { brand: true, actions: [tips, quick] });
 }
@@ -362,6 +386,7 @@ function renderAll() {
   renderWorkspace();
   renderSidebar();
   tree.render({ reveal: true });
+  scope.render();
   renderNavigation();
   renderTabs();
   if (!state.file.data) preview.render(null, false);
@@ -443,7 +468,7 @@ async function openFile(path, range = null, { record = true, flash = false, refr
     if (view.preview == null && tab === 'preview') tab = 'code';
     else if (!existing || !refresh) {
       if (desired) tab = 'code';
-      else if (view.preview != null && tab === 'code') tab = 'preview';
+      else if (view.preview != null && tab === 'code' && !view.marks?.length && !view.deleted) tab = 'preview';
     }
     update({ file: { phase: 'ready', path, data: view, request: needsFetch ? request : old.request, jump: desired, fragment }, tab });
     renderNavigation();
@@ -459,6 +484,10 @@ async function openFile(path, range = null, { record = true, flash = false, refr
       preview.panel.scrollTop = previewTop;
     } else if (state.selection) code.jump(state.selection.start, flash);
     else if (fragment && tab === 'preview') preview.jump(fragment);
+    else if (tab === 'code' && view.marks?.length) {
+      code.scroll.scrollTop = 0;
+      changeNav.first();
+    }
     if (state.tab === 'graph') {
       if (view.kind === 'code' && view.hasCallGraph) loadGraph();
       else renderGraph();
@@ -500,8 +529,11 @@ function setSelection(range, anchor = range?.start ?? null) {
   } else {
     update({ selection, anchor, copy: { phase: 'idle', selection: null } });
     clearTimeout(selectionTimer);
+    const key = scopeKey(state.workspace.data);
     selectionTimer = setTimeout(() => {
-      selectionWrites = selectionWrites.catch(() => {}).then(() => api('selection', { selection })).catch(() => {});
+      selectionWrites = selectionWrites.then(() => {
+        if (!scopeWriting && key === scopeKey(state.workspace.data)) return api('selection', { selection });
+      }).catch(() => {});
     }, 140);
   }
   code.paint();
@@ -520,21 +552,52 @@ function openFocus(focus) {
 function acceptWorkspace(data) {
   const previous = state.workspace.data;
   const switched = previous && data.root !== previous.root;
-  const focus = state.workspace.pendingFocus || ((!previous || switched) && data.focus);
+  const scopeChanged = Boolean(previous && scopeKey(data) !== scopeKey(previous));
+  const carry = scopeChanged && !switched && (data.view.changes
+    ? data.view.changes.some(({ path }) => path === state.file.path) : data.files.includes(state.file.path)) ? state.file.path : null;
+  const focus = state.workspace.pendingFocus || ((!previous || scopeChanged) && data.focus);
   update({ workspace: { ...state.workspace, phase: 'ready', data, pendingFocus: null, picker: 'closed' } });
-  if (switched) {
+  if (scopeChanged) {
+    clearTimeout(selectionTimer);
+    window.getSelection()?.removeAllRanges();
     update({ file: { ...blank('empty'), request: state.file.request + 1 }, tab: 'code',
-      graph: { ...blank('empty'), request: state.graph.request + 1 }, history: emptyHistory(), tree: treeStart() });
+      graph: { ...blank('empty'), request: state.graph.request + 1 }, history: emptyHistory(), tree: treeStart(),
+      ask: { phase: 'idle', payload: null } });
     tree.clear();
     setSelection(null);
+    if (!scopeWriting) scope.close();
   }
   renderAll();
   if (focus) openFocus(focus);
-  else if (!switched && state.file.path) openFile(state.file.path, null, { record: false, refresh: true });
+  else if (carry) openFile(carry, null, { record: false });
+  else if (!scopeChanged && state.file.path && data.view?.kind === 'all') openFile(state.file.path, null, { record: false, refresh: true });
+}
+
+let scopeWriting = false, scopeEventPending = false, workspaceRefreshing = false;
+async function setScope(scope) {
+  if (state.workspace.picker === 'saving') throw new Error('Workspace is changing');
+  scopeWriting = true;
+  workspaceRefreshing = false;
+  const request = state.workspace.request + 1;
+  update({ workspace: { ...state.workspace, request } });
+  clearTimeout(selectionTimer);
+  try {
+    await selectionWrites;
+    if (state.workspace.request !== request) return;
+    const data = await api('scope', scope);
+    if (state.workspace.request === request) acceptWorkspace(data);
+  } finally {
+    scopeWriting = false;
+    if (scopeEventPending) {
+      scopeEventPending = false;
+      refreshWorkspace();
+    }
+  }
 }
 
 async function refreshWorkspace(root) {
   if (state.workspace.picker === 'saving') return;
+  workspaceRefreshing = true;
   const request = state.workspace.request + 1;
   const isPost = typeof root === 'string';
   update({ workspace: { ...state.workspace, request, picker: isPost ? 'saving' : state.workspace.picker,
@@ -553,6 +616,8 @@ async function refreshWorkspace(root) {
     if (isPost) folderPath.focus();
     if (state.file.phase === 'empty') renderCode();
     if (state.tab === 'graph' && state.file.phase === 'empty') renderGraph();
+  } finally {
+    if (state.workspace.request === request) workspaceRefreshing = false;
   }
 }
 
@@ -606,9 +671,11 @@ async function submitAsk(payload) {
   renderSelection();
   try {
     await api('ask', payload);
+    if (state.ask.payload !== payload) return;
     update({ ask: { phase: 'sent', payload } });
     if (payload.question.kind === 'free' && free.value.trim() === payload.question.text) free.value = '';
   } catch {
+    if (state.ask.payload !== payload) return;
     update({ ask: { phase: 'error', payload } });
   }
   renderSelection();
@@ -694,6 +761,8 @@ document.addEventListener('keydown', event => {
       tree.input.focus();
     } else if (state.overlay === 'open') toggleSidebar(false, true);
     else toggleSidebar(true, true);
+  } else if (event.altKey && !event.ctrlKey && ['arrowup', 'arrowdown'].includes(key) && !editable(event.target)) {
+    if (changeNav.move(key === 'arrowup' ? -1 : 1)) event.preventDefault();
   } else if (event.altKey && !event.ctrlKey && ['arrowleft', 'arrowright'].includes(key) && !editable(event.target)) {
     event.preventDefault();
     moveHistory(key === 'arrowleft' ? -1 : 1);
@@ -733,10 +802,13 @@ function onEvent(event) {
   try { data = JSON.parse(event.data); } catch { return; }
   if (data.type === 'focus') {
     const selection = data.selection;
-    if (state.workspace.phase === 'loading' || state.workspace.picker === 'saving') {
+    if (scopeWriting || workspaceRefreshing || state.workspace.phase === 'loading' || state.workspace.picker === 'saving') {
       update({ workspace: { ...state.workspace, pendingFocus: selection } });
     } else openFocus(selection);
-  } else if (data.type === 'workspace-changed') refreshWorkspace();
+  } else if (data.type === 'workspace-changed') {
+    if (scopeWriting) scopeEventPending = true;
+    else refreshWorkspace();
+  }
 }
 source.addEventListener('message', onEvent);
 source.addEventListener('focus', onEvent);

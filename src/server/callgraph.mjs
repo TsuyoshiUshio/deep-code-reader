@@ -1,7 +1,6 @@
 import { posix as path } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { languageFor } from './languages.mjs';
-import { locateFile, readLocated } from './workspace.mjs';
 import { extractSymbols } from './symbols.mjs';
 import { callResolver } from './resolve-calls.mjs';
 
@@ -21,7 +20,7 @@ export class SymbolIndex {
   #cache = new Map();
   #building;
 
-  constructor(root) { this.root = root; }
+  constructor(source) { this.source = source; }
 
   async #scan(files, selected) {
     const directory = path.dirname(selected);
@@ -33,14 +32,16 @@ export class SymbolIndex {
     let indexed = 0, truncated = false;
     for (let i = 0; i < candidates.length;) {
       const width = Math.min(32, indexLimit - indexed + 1);
-      const chunk = await Promise.all(candidates.slice(i, i + width).map(async ({ file, language }) => {
-        const located = await locateFile(this.root, file).catch(() => null);
-        if (!located || located.bytes > parseLimit) return null;
-        const key = `${located.mtime}:${located.bytes}`;
-        if (this.#cache.get(file)?.key === key) return [file, this.#cache.get(file)];
-        const source = await readLocated(located, parseLimit).catch(() => null);
-        if (source?.kind !== 'code' || minified(source)) return [file, { key, symbols: null }];
-        return [file, { key, symbols: await extractSymbols(source, language) }];
+      const pending = (await Promise.all(candidates.slice(i, i + width).map(async ({ file, language }) => ({
+        file, language, located: await this.source.locate(file).catch(() => null),
+      })))).filter(({ located }) => located && located.bytes <= parseLimit);
+      const reads = pending.filter(({ file, located }) => this.#cache.get(file)?.key !== located.key);
+      const texts = await this.source.readMany(reads.map(({ located }) => located), parseLimit);
+      const byPath = new Map(reads.map(({ file }, i) => [file, texts[i]]));
+      const chunk = await Promise.all(pending.map(async ({ file, language, located: { key } }) => {
+        if (!byPath.has(file)) return [file, this.#cache.get(file)];
+        const text = byPath.get(file);
+        return [file, { key, symbols: text?.kind === 'code' && !minified(text) ? await extractSymbols(text, language) : null }];
       }));
       for (const entry of chunk) {
         if (!entry) continue;
@@ -56,14 +57,15 @@ export class SymbolIndex {
   }
 
   /** @returns {Promise<import('../contract.js').CallGraph>} */
-  async graph(input, files) {
-    const { path: selected } = await locateFile(this.root, input);
+  async graph(input) {
+    const located = await this.source.locate(input);
+    const { path: selected } = located;
     const language = languageFor(selected);
     if (!language.grammar) return { kind: 'unsupported', path: selected, language: language.id };
-    this.#building ??= this.#scan(files, selected).finally(() => { this.#building = undefined; });
+    this.#building ??= this.source.list().then((files) => this.#scan(files, selected)).finally(() => { this.#building = undefined; });
     const index = await this.#building;
     if (!index.files.has(selected) && !this.#cache.has(selected)) {
-      const entry = await readLocated(await locateFile(this.root, selected), parseLimit);
+      const entry = await this.source.read(located, parseLimit);
       if (entry.kind === 'code' && !minified(entry)) {
         const symbols = await extractSymbols(entry, language);
         const files = new Map(index.files);
