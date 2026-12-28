@@ -21,7 +21,7 @@ const actions = {
   open_file: (app, input) => app.focus(input),
   get_selection: (app) => app.getSelection(),
   get_call_graph: (app, input) => app.graph(input.path),
-  set_scope: (app, input) => app.setScope(agentScope(input)),
+  set_scope: async (app, input) => (await app.setScope(agentScope(input))).view,
 };
 
 const session = await joinSession({ canvases: { definitions: [createCanvas({

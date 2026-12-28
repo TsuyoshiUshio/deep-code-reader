@@ -15,6 +15,7 @@ async function repo(t, files) {
   await git(root, ['config', 'user.name', 'Reader Tester']);
   await git(root, ['config', 'user.email', 'reader@example.test']);
   await git(root, ['config', 'core.autocrlf', 'false']);
+  await git(root, ['config', 'diff.interHunkContext', '9']);
   return root;
 }
 
@@ -78,6 +79,8 @@ test('commit scope reads historical files, graph, selection and prompt inside a 
   assert.match(sent[0].prompt, new RegExp(`Head: ${head}`));
   assert.equal((await post('scope', rev('-abcd'))).error.code, 'bad_request');
   assert.equal((await post('scope', rev('000000000000'))).error.code, 'revision_missing');
+  await git(root, ['branch', 'abcdef12', base]);
+  assert.equal((await post('scope', rev('abcdef12'))).error.code, 'revision_missing');
   assert.equal((await get('workspace')).view.head, head);
   assert.equal((await app.getSelection()).revision, base);
   assert.equal((await post('scope', rev(base))).view.base, null);

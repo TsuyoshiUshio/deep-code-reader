@@ -18,7 +18,7 @@ export async function scopes(root, kind, github) {
   if (kind === 'pr') return github.list(root);
   if (kind !== 'commit') throw new ReaderError('bad_request', 'Choose a pull request or commit.');
   if (!await commitOid(root, 'HEAD')) return [];
-  const rows = (await git(root, ['log', '-50', '-z', '--format=%H%x00%s%x00%an%x00%aI', 'HEAD', '--'])).split('\0');
+  const rows = (await git(root, ['log', '-50', '-z', '--no-show-signature', '--format=%H%x00%s%x00%an%x00%aI', 'HEAD', '--'])).split('\0');
   const results = [];
   for (let i = 0; rows[i]; i += 4) {
     results.push({ kind: 'commit', sha: rows[i], title: rows[i + 1], author: rows[i + 2], date: rows[i + 3] });
@@ -59,7 +59,7 @@ async function treeAt(root, rev) {
 async function marksAt(root, change, lineCount) {
   if (!change || !change.next || change.old === change.next) return [];
   if (!change.old) return lineCount ? [{ kind: 'added', start: 1, end: lineCount }] : [];
-  const patch = await git(root, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '-U0', change.old, change.next]);
+  const patch = await git(root, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '-U0', '--inter-hunk-context=0', change.old, change.next]);
   return [...patch.matchAll(/^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)].map(([, oldCount = '1', start, count = '1']) =>
     Number(count) ? { kind: Number(oldCount) ? 'modified' : 'added', start: Number(start), end: Number(start) + Number(count) - 1 }
       : { kind: 'removed', start: Number(start), end: Number(start) });
@@ -104,8 +104,8 @@ export async function resolveRevision(root, scope, github) {
     view = await github.resolve(root, scope.number);
   } else if (scope.kind === 'commit' && validSha(scope.sha)) {
     const head = await commitOid(root, scope.sha);
-    if (!head) throw revisionMissing();
-    const [title, parent] = (await git(root, ['show', '-s', '--format=%s%x00%P', head, '--'])).trimEnd().split('\0');
+    if (!head?.startsWith(scope.sha.toLowerCase())) throw revisionMissing();
+    const [title, parent] = (await git(root, ['show', '-s', '--no-show-signature', '--format=%s%x00%P', head, '--'])).trimEnd().split('\0');
     const base = parent.split(' ')[0] || null;
     if (base && !await commitOid(root, base)) throw revisionMissing();
     view = { kind: 'commit', title, base, head };

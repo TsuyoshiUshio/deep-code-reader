@@ -88,7 +88,7 @@ test('narrow commit chooser retries, opens a typed SHA, and drops a late all-vie
   const { page, server } = await fixture(t, { focus: null, listFailures: 1, scopeFailures: 1,
     prefs: { lang: 'en', sidebarPinned: true }, context: { viewport: { width: 420, height: 640 }, reducedMotion: 'reduce' } });
   await page.getByRole('button', { name: 'PR', exact: true }).click();
-  await page.getByText('Cannot read this PR or repository').waitFor();
+  await page.getByText(/GitHub CLI could not read this/).waitFor();
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await page.getByRole('option', { name: /Improve session navigation/ }).waitFor();
   await page.getByRole('searchbox').press('Escape');

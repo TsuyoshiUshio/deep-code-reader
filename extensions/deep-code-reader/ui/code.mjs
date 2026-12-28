@@ -166,13 +166,21 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
     gutters = [];
     painted = null;
     keyboardLine = 1;
+    const marks = new Map(), removals = new Map();
+    for (const { kind, start, end } of file.marks ?? []) {
+      if (kind === 'removed') removals.set(Math.max(1, start), start === 0 ? 'before' : 'after');
+      else for (let n = start; n <= end; n++) marks.set(n, kind);
+    }
     for (let i = 0; i < file.lines.length; i += chunkSize) {
       const chunk = el('div', { class: 'code-chunk' });
       const end = Math.min(i + chunkSize, file.lines.length);
       chunk.style.setProperty('--chunk-height', `${(end - i) * rowHeight}px`);
       for (let j = i; j < end; j++) {
         const n = j + 1;
+        const mark = marks.get(n);
+        const removed = removals.get(n);
         const gutter = el('button', { class: 'gutter', type: 'button', tabindex: n === 1 ? '0' : '-1',
+          'data-mark': mark ?? null, 'data-removed': removed ?? null,
           'aria-pressed': 'false', 'data-gutter': n }, String(n));
         const source = el('span', { class: 'source-line' });
         let width = 0;
@@ -202,7 +210,10 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
   function translate() {
     const { t } = get();
     scroll.setAttribute('aria-label', t.source);
-    gutters.forEach((gutter, i) => setLabel(gutter, t.line(i + 1)));
+    gutters.forEach((gutter, i) => {
+      const { mark, removed } = gutter.dataset;
+      setLabel(gutter, [t.line(i + 1), t.scope.status[mark], t.scope.removed[removed]].filter(Boolean).join(' · '));
+    });
   }
 
   function choose(start, end) {
@@ -250,7 +261,7 @@ export function createCode({ get, toolbar, restoreAsk, select }) {
   });
   body.addEventListener('keydown', event => {
     const gutter = event.target.closest('[data-gutter]');
-    if (!gutter || !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    if (!gutter || event.altKey || !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
     event.preventDefault();
     const line = Number(gutter.dataset.gutter);
     const next = Math.max(1, Math.min(lines.length, line + (event.key === 'ArrowDown' ? 1 : -1)));

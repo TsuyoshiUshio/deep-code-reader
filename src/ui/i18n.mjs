@@ -11,7 +11,7 @@ export const strings = {
       previous: 'Previous change (Alt+Up)', next: 'Next change (Alt+Down)', position: (n, total) => `Change ${n} of ${total}`,
       errors: {
         not_git: 'Not a Git repository', gh_missing: 'GitHub CLI not installed', gh_auth: 'Sign in with GitHub CLI',
-        gh_no_access: 'Cannot read this PR or repository', revision_missing: 'Revision not available',
+        gh_no_access: 'GitHub CLI could not read this. Check the account in gh auth status and your connection', revision_missing: 'Revision not available',
         bad_request: 'Invalid PR number or SHA', internal: 'Could not load revisions',
       },
     },
@@ -58,7 +58,7 @@ export const strings = {
       previous: '前の変更 (Alt+↑)', next: '次の変更 (Alt+↓)', position: (n, total) => `${total} 件中 ${n} 件目の変更`,
       errors: {
         not_git: 'Git リポジトリではありません', gh_missing: 'GitHub CLI が必要です', gh_auth: 'GitHub CLI でログインしてください',
-        gh_no_access: 'PR またはリポジトリを読めません', revision_missing: 'リビジョンを取得できません',
+        gh_no_access: 'GitHub CLI で読めませんでした。gh auth status のアカウントと接続を確認してください', revision_missing: 'リビジョンを取得できません',
         bad_request: 'PR 番号または SHA が無効です', internal: 'リビジョンの読み込みに失敗しました',
       },
     },
